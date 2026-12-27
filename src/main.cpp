@@ -737,25 +737,30 @@ static void drawSensorBlock() {
   display.print(s2);
 }
 
-// Stopka: znacznik czasu ostatniej aktualizacji + podpowiedź przycisku
+// Stopka (y 276..299): podpowiedź przycisku + czas ostatniej aktualizacji.
 static void drawWeatherFooter() {
-  display.setFont(u8g2_font_helvB08_tf);
   char updStr[30];
-  time_t lastUpd = lastWeatherMillis ? (time(nullptr) - (millis() - lastWeatherMillis) / 1000) : 0;
+  const time_t lastUpd = lastWeatherMillis
+      ? (time(nullptr) - (time_t)((millis() - lastWeatherMillis) / 1000))
+      : 0;
   if (lastUpd > 0) {
     struct tm updTm;
     localtime_r(&lastUpd, &updTm);
-    strftime(updStr, sizeof(updStr), "Akt. %H:%M", &updTm);
+    strftime(updStr, sizeof(updStr), "akt. %H:%M", &updTm);
   } else {
-    strcpy(updStr, "Akt. --:--");
+    strcpy(updStr, "akt. --:--");
   }
-  int uw = display.getStrWidth(updStr);
-  display.setCursor(DISPLAY_W - uw - 2, 295);
-  display.print(updStr);
 
-  // "Press KEY" hint at bottom left
-  display.setCursor(2, 295);
+  display.setDrawColor(1);
+  display.drawHLine(0, WX_FOOT_Y - 4, DISPLAY_W);      // linia na y=276
+
+  display.setFont(u8g2_font_helvB08_tf);
+  display.setCursor(WX_MARGIN, WX_FOOT_Y + 10);        // (6, 290)
   display.print("< widok");
+
+  const int uw = display.getStrWidth(updStr);
+  display.setCursor(DISPLAY_W - uw - WX_MARGIN, WX_FOOT_Y + 10);
+  display.print(updStr);
 }
 
 void drawWeatherBoard(struct tm timeinfo) {

@@ -448,22 +448,6 @@ static_assert(WX_HERO_Y0 + WX_HERO_H <= 186, "hero za wysoko");
 static_assert(WX_INDOOR_Y + WX_INDOOR_H <= WX_FOOT_Y - 4, "wnętrze nachodzi na stopkę");
 static_assert(WX_FOOT_Y + 20 <= DISPLAY_H, "footer poza ekranem");
 
-// Raster 1-bitowy (atrapa szarości): 1 = 6 % (rzadkie punkty), 2 = 50 % (szachownica),
-// 3 = 75 % (siatka).
-static void drawDitherBox(int x, int y, int w, int h, uint8_t pattern) {
-  if (w <= 0 || h <= 0) return;
-  display.setDrawColor(1);
-  for (int j = 0; j < h; j++) {
-    for (int i = 0; i < w; i++) {
-      bool on = false;
-      if (pattern == 1)      on = ((i & 3) == 0) && ((j & 3) == 0);
-      else if (pattern == 2) on = ((i + j) & 1) == 0;
-      else if (pattern == 3) on = ((i & 1) == 0) || ((j & 1) == 0);
-      if (on) display.drawPixel(x + i, y + j);
-    }
-  }
-}
-
 // Największy font temperatury mieszczący liczbę + znacznik stopni w maxWidth.
 // Ustawia font i zwraca zmierzoną szerokość tekstu w outWidth.
 static void setTempFont(const char* text, int maxWidth, int& outWidth) {
@@ -738,7 +722,7 @@ static void drawSensorBlock() {
   display.setDrawColor(0);
   display.setFont(u8g2_font_helvB10_tf);
   display.setCursor(WX_RAIL_X + 8, WX_INDOOR_Y + 12);
-  display.print("WEWNATRZ");
+  display.print("Wewnatrz");
   display.setDrawColor(1);
 
   if (!hasSensor) return;
@@ -797,9 +781,6 @@ void drawWeatherBoard(struct tm timeinfo) {
     drawWeatherFooter();
     return;
   }
-
-  // Rastrowy separator lewej kolumny i prawej szyny (y 24..276).
-  drawDitherBox(228, WX_CARD_Y0, 2, WX_FOOT_Y - 4 - WX_CARD_Y0, 2);
 
   drawCurrentWeatherBlock();   // lewa góra: bohater dnia
   drawForecastBlock();         // prawa szyna: 3 karty prognozy

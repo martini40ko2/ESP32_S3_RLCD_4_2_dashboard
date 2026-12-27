@@ -545,44 +545,59 @@ static void drawWeatherTopBar(const struct tm& t) {
   display.drawHLine(0, WX_BAND_H, DISPLAY_W);
 }
 
-// Lewa połowa: bieżąca pogoda (symbol, temperatura, opis, wiatr, wilgotność, ciśnienie)
+// Lewa kolumna (0..225, y 24..185): ikona 100x100 + największa liczba na ekranie.
 static void drawCurrentWeatherBlock() {
-  // Big weather symbol (moved up to align with temperature, avoid description overlap)
-  drawWeatherSymbol(display, 50, 38, weather.icon, 28);
+  const int top = WX_HERO_Y0;   // 24
 
-  // Temperature (big)
-  display.setFont(u8g2_font_helvB24_tf);
+  display.setDrawColor(1);
+  display.setFont(u8g2_font_helvB08_tf);
+  display.setCursor(WX_MARGIN, top + 16);              // (6, 40)
+  display.print("TERAZ");
+
+  // Ikona pełna 100x100 (r > 30 wybiera bitmapę 100x100 — r NIE skaluje).
+  drawWeatherSymbol(display, 58, top + 70, weather.icon, 100);   // środek (58, 94)
+
   char tempStr[12];
-  snprintf(tempStr, sizeof(tempStr), "%.1f\xB0""C", weather.temp);
-  display.setCursor(90, 60);
+  snprintf(tempStr, sizeof(tempStr), "%.1f", weather.temp);
+
+  const int tx = 116;
+  int tw = 0;
+  setTempFont(tempStr, WX_HERO_W - tx - 8, tw);        // max 102 px
+  display.setCursor(tx, top + 76);                     // baseline 100
   display.print(tempStr);
 
-  // Feels like
-  display.setFont(u8g2_font_helvB10_tf);
-  char feelsStr[20];
+  // Znacznik stopni + "C" (logisoso nie ma glyphu stopnia).
+  display.drawCircle(tx + tw + 9, top + 48, 4);        // środek (tx+tw+9, 72)
+  display.setFont(u8g2_font_helvB14_tf);
+  display.setCursor(tx + tw + 15, top + 62);           // baseline 86
+  display.print("C");
+
+  // Odczuwalna.
+  display.setFont(u8g2_font_helvB08_tf);
+  char feelsStr[24];
   snprintf(feelsStr, sizeof(feelsStr), "odcz. %.1f\xB0""C", weather.feelsLike);
-  display.setCursor(90, 74);
+  display.setCursor(tx, top + 94);                     // baseline 118
   display.print(feelsStr);
 
-  // Description
-  display.setCursor(2, 90);
-  display.print(weather.description.c_str());
+  // Opis pogody: OWM zwraca małe litery — pierwsza wielka, przycięcie do szerokości.
+  char desc[40];
+  snprintf(desc, sizeof(desc), "%s", weather.description.c_str());
+  if (desc[0] >= 'a' && desc[0] <= 'z') desc[0] = (char)(desc[0] - 32);
+  display.setFont(u8g2_font_helvB12_tf);
+  for (size_t len = strlen(desc); len > 3 && display.getStrWidth(desc) > WX_HERO_W - 2 * WX_MARGIN; len--)
+    desc[len - 1] = '\0';
+  display.setCursor(WX_MARGIN, top + 140);             // baseline 164
+  display.print(desc);
 
-  // Wind
-  char windStr[24];
-  snprintf(windStr, sizeof(windStr), "Wiatr: %.1fm/s %s", weather.wind, windDirLabel(weather.windDeg));
+  // Pasek wskaźników: strzałka wiatru + wiatr . wilgotność . ciśnienie.
+  drawWindArrow(12, top + 152, 9, weather.windDeg);    // środek (12, 176)
+  char metrics[40];
+  snprintf(metrics, sizeof(metrics), "%.1f m/s %s . %u%% . %u hPa",
+           weather.wind, windDirLabel(weather.windDeg),
+           (unsigned)weather.humidity, (unsigned)weather.pressure);
   display.setFont(u8g2_font_helvB08_tf);
-  display.setCursor(2, 104);
-  display.print(windStr);
-
-  // Humidity + pressure
-  char humStr[20], presStr[20];
-  snprintf(humStr, sizeof(humStr), "Wilg: %u%%", weather.humidity);
-  snprintf(presStr, sizeof(presStr), "%u hPa", weather.pressure);
-  display.setCursor(2, 116);
-  display.print(humStr);
-  display.setCursor(2, 128);
-  display.print(presStr);
+  display.setCursor(26, top + 156);                    // baseline 180
+  display.print(metrics);
 }
 
 // Prawa połowa: prognoza 3-dniowa (3 kolumny po 66 px)

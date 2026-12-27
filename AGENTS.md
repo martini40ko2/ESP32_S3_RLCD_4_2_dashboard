@@ -47,6 +47,12 @@ Commit before large edits instead of making `.bak` copies:
 git add -A && git commit -m "…" && git push     # auth via Git Credential Manager
 ```
 
+Commits are **signed with SSH** (`gpg.format=ssh`, key `~/.ssh/id_ed25519`,
+`commit.gpgsign=true`). Local verification needs
+`gpg.ssh.allowedSignersFile=~/.ssh/allowed_signers`; without it `git log --show-signature`
+reports "No signature". In this SHA-256 repo the signature header is `gpgsig-sha256`,
+not `gpgsig` — check it with `git cat-file commit HEAD | head -6`.
+
 ---
 
 ## 3. Build, flash, debug

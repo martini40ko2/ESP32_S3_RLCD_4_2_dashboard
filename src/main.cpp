@@ -667,29 +667,44 @@ static const char* moonPhaseName(time_t now) {
   return "Zanika";
 }
 
-// Wschód / zachód słońca + faza Księżyca
+// Łuk dnia (y 190..236) z pozycją Słońca "teraz" i fazą Księżyca pod nim.
 static void drawAstronomyBlock() {
-  // Sunrise / sunset (times shifted right to avoid label overlap)
-  display.setFont(u8g2_font_helvB10_tf);
-  display.setCursor(2, 178);
-  display.print("Wschod:");
-  display.setFont(u8g2_font_helvB12_tf);
-  display.setCursor(70, 178);
-  display.print(formatTime(weather.sunrise).c_str());
+  const int cx = 113, cy = 236, Rx = 98, Ry = 46;
+  const time_t now = time(nullptr);
 
-  display.setFont(u8g2_font_helvB10_tf);
-  display.setCursor(2, 196);
-  display.print("Zachod:");
-  display.setFont(u8g2_font_helvB12_tf);
-  display.setCursor(70, 196);
-  display.print(formatTime(weather.sunset).c_str());
+  display.setDrawColor(1);
+  for (int a = 0; a <= 180; a += 2) {
+    const float rad = a * DEG_TO_RAD;
+    const int px = cx - (int)lroundf(cosf(rad) * Rx);   // a=0 -> lewa strona (wschód)
+    const int py = cy - (int)lroundf(sinf(rad) * Ry);
+    display.drawPixel(px, py);
+  }
+  display.drawHLine(cx - Rx, cy, 2 * Rx);              // horyzont
 
-  // Moon
-  time_t now = time(nullptr);
+  const float p = dayProgress(weather.sunrise, weather.sunset, now);
+  if (p >= 0.0f) {
+    const float rad = p * PI;
+    const int sx = cx - (int)lroundf(cosf(rad) * Rx);
+    const int sy = cy - (int)lroundf(sinf(rad) * Ry);
+    display.drawCircle(sx, sy, 6);
+    display.drawDisc(sx, sy, 3);
+  }
+
+  display.setFont(u8g2_font_helvB08_tf);
+  char s[24];
+  snprintf(s, sizeof(s), "wsch %s", formatTime(weather.sunrise).c_str());
+  display.setCursor(cx - Rx, cy + 12);                 // (15, 248)
+  display.print(s);
+
+  snprintf(s, sizeof(s), "zach %s", formatTime(weather.sunset).c_str());
+  const int sw = display.getStrWidth(s);
+  display.setCursor(cx + Rx - sw, cy + 12);
+  display.print(s);
+
   if (now >= MIN_VALID_TIME) {
-    drawMoonSymbol(display, 170, 185, 18, now);
+    drawMoonSymbol(display, 22, 265, 11, now);
     display.setFont(u8g2_font_helvB08_tf);
-    display.setCursor(148, 218);
+    display.setCursor(40, 269);
     display.print(moonPhaseName(now));
   }
 }

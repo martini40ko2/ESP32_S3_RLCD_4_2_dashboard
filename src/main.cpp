@@ -600,16 +600,16 @@ static void drawCurrentWeatherBlock() {
   display.print(metrics);
 }
 
-// Prawa szyna (x 230..393, y 24..230): 3 karty prognozy z paskiem temperatury.
+// Prawa szyna (x 230..393, y 24..230): 3 karty prognozy z paskiem opadu.
 static void drawForecastBlock() {
-  // Wspolny zakres dla paskow: 0 = najchlodniejszy dzien, pelna szerokosc = najcieplejszy.
-  float tMin = 999.0f, tMax = -999.0f;
+  // Pasek w karcie = opad. Skala: 0..maxRain, ale nie mniej niz 3 mm,
+  // zeby mzawka rysowala krotki slupek zamiast pelnego paska.
+  float maxRain = 0.0f;
   for (uint8_t i = 0; i < FORECAST_COUNT; i++) {
     if (!forecasts[i].timestamp) continue;
-    if (forecasts[i].temp < tMin) tMin = forecasts[i].temp;
-    if (forecasts[i].temp > tMax) tMax = forecasts[i].temp;
+    if (forecasts[i].rain > maxRain) maxRain = forecasts[i].rain;
   }
-  if (tMax - tMin < 4.0f) tMax = tMin + 4.0f;   // nie rozciagaj paska przy malej roznicy
+  if (maxRain < 3.0f) maxRain = 3.0f;
 
   for (uint8_t i = 0; i < FORECAST_COUNT; i++) {
     const int fx = WX_RAIL_X;
@@ -644,10 +644,10 @@ static void drawForecastBlock() {
     display.setCursor(fx + 78, fy + 42);
     display.print(fr);
 
-    // Pasek temperatury: ramka 70x7 + wypelnienie proporcjonalne do tMin..tMax.
+    // Pasek opadu: ramka 70x7 + wypelnienie proporcjonalne do 0..maxRain (legenda: "mm" wyzej).
     const int barX = fx + 78, barY = fy + 50, barW = 70, barH = 7;
     display.drawFrame(barX, barY, barW, barH);
-    float r = (forecasts[i].temp - tMin) / (tMax - tMin);
+    float r = forecasts[i].rain / maxRain;
     if (r < 0.0f) r = 0.0f;
     if (r > 1.0f) r = 1.0f;
     const int fill = (int)(r * (barW - 2));

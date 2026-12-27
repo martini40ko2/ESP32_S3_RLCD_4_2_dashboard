@@ -600,47 +600,58 @@ static void drawCurrentWeatherBlock() {
   display.print(metrics);
 }
 
-// Prawa połowa: prognoza 3-dniowa (3 kolumny po 66 px)
+// Prawa szyna (x 230..393, y 24..230): 3 karty prognozy z paskiem temperatury.
 static void drawForecastBlock() {
-  const int colW  = 66;   // szerokość kolumny
-  const int textW = 60;   // obszar centrowania tekstu w kolumnie
-
+  // Wspolny zakres dla paskow: 0 = najchlodniejszy dzien, pelna szerokosc = najcieplejszy.
+  float tMin = 999.0f, tMax = -999.0f;
   for (uint8_t i = 0; i < FORECAST_COUNT; i++) {
     if (!forecasts[i].timestamp) continue;
-    int fx = 203 + i * colW;
+    if (forecasts[i].temp < tMin) tMin = forecasts[i].temp;
+    if (forecasts[i].temp > tMax) tMax = forecasts[i].temp;
+  }
+  if (tMax - tMin < 4.0f) tMax = tMin + 4.0f;   // nie rozciagaj paska przy malej roznicy
+
+  for (uint8_t i = 0; i < FORECAST_COUNT; i++) {
+    const int fx = WX_RAIL_X;
+    const int fy = WX_CARD_Y0 + i * (WX_CARD_H + WX_CARD_GAP);
+
+    display.setDrawColor(1);
+    display.drawRFrame(fx, fy, WX_RAIL_W, WX_CARD_H, 4);
+    drawDitherBox(fx + 1, fy + 1, WX_RAIL_W - 2, 12, 1);   // rastrowy pasek pod etykieta
+
+    if (!forecasts[i].timestamp) continue;                  // pusta karta: tylko ramka
 
     struct tm fl;
     localtime_r(&forecasts[i].timestamp, &fl);
     char label[10];
     strftime(label, sizeof(label), "%a %d", &fl);
 
-    display.setFont(u8g2_font_helvB08_tf);
-    int lw = display.getStrWidth(label);
-    display.setCursor(fx + (textW - lw) / 2, 30);
+    display.setFont(u8g2_font_helvB10_tf);
+    display.setCursor(fx + 8, fy + 12);
     display.print(label);
 
-    // Symbol
-    drawWeatherSymbol(display, fx + 30, 70, forecasts[i].icon, 20);
+    drawWeatherSymbol(display, fx + 46, fy + 40, forecasts[i].icon, 50);   // mini 50x50
 
-    // Temp
-    display.setFont(u8g2_font_helvB10_tf);
+    display.setFont(u8g2_font_helvB14_tf);
     char ft[10];
-    snprintf(ft, sizeof(ft), "%.0f\xB0""C", forecasts[i].temp);
-    int fw = display.getStrWidth(ft);
-    display.setCursor(fx + (textW - fw) / 2, 108);
+    snprintf(ft, sizeof(ft), "%.0f\xB0" "C", forecasts[i].temp);
+    display.setCursor(fx + 78, fy + 30);
     display.print(ft);
 
-    // Rain
-    char fr[10];
-    snprintf(fr, sizeof(fr), "%.1fmm", forecasts[i].rain);
     display.setFont(u8g2_font_helvB08_tf);
-    int frw = display.getStrWidth(fr);
-    display.setCursor(fx + (textW - frw) / 2, 120);
+    char fr[12];
+    snprintf(fr, sizeof(fr), "%.1f mm", forecasts[i].rain);
+    display.setCursor(fx + 78, fy + 42);
     display.print(fr);
 
-    // Vertical separators between forecast columns
-    if (i < FORECAST_COUNT - 1)
-      display.drawVLine(fx + 65, 16, 144);
+    // Pasek temperatury: ramka 70x7 + wypelnienie proporcjonalne do tMin..tMax.
+    const int barX = fx + 78, barY = fy + 50, barW = 70, barH = 7;
+    display.drawFrame(barX, barY, barW, barH);
+    float r = (forecasts[i].temp - tMin) / (tMax - tMin);
+    if (r < 0.0f) r = 0.0f;
+    if (r > 1.0f) r = 1.0f;
+    const int fill = (int)(r * (barW - 2));
+    if (fill > 0) display.drawBox(barX + 1, barY + 1, fill, barH - 2);
   }
 }
 

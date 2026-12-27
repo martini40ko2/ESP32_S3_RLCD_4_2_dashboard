@@ -104,6 +104,17 @@ Cycle: `0 → 2 → 1 → 3 → 0`.
 At boot, if `wifi_ssid` is empty, `setup()` sets `currentView = 3`, so an unconfigured
 device starts straight in Config mode (no button juggling).
 
+View 2 is laid out as a poster, and its geometry is pinned by `WX_*` constants plus
+`static_assert`s in `src/main.cpp` (a wrong rectangle fails the build, not the panel):
+inverted header band `0..21`; left column = hero (icon 100×100 centred at `(58,94)`,
+temperature in `logisoso46_tn` auto-fitted to 46/38/30 px, description, metrics strip);
+sun arc `cx=113, cy=236, Rx=98, Ry=46` with the moon row below it; right rail
+`x=230, w=164` holding three forecast cards (`h=66`, gap 4) plus the indoor card at
+`y=236`; footer from `y=280`. Dark areas are simulated with `drawDitherBox()` because
+the ST7305 is 1-bit. `wxSelfTest()` (called at the end of `setup()`) prints
+`[WX-SELFTEST] mid=1 inv=1 clamp=1 dot=1 -> OK` on the serial port when the day-progress
+math and the `logisoso` decimal point are both fine.
+
 Time-dependent drawing must use a **non-blocking** read:
 
 ```cpp

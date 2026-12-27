@@ -113,6 +113,9 @@ const char* plMonths[] = {
   "Lipiec",  "Sierpien", "Wrzesien",  "Pazdziernik", "Listopad", "Grudzien"
 };
 const char* weekDays[]     = { "Pn", "Wt", "Sr", "Cz", "Pt", "Sb", "Nd" };
+// Pełne nazwy dni (ASCII) do nagłówków kart prognozy.
+const char* fullWeekDays[] = { "Poniedzialek", "Wtorek", "Sroda", "Czwartek",
+                               "Piatek", "Sobota", "Niedziela" };
 const char* miniWeekDays[] = { "P",  "W",  "S",  "C",  "P",  "S",  "N"  };
 
 // Wind direction abbreviations (N/NE/E/SE/S/SW/W/NW in 8 steps of 45 deg)
@@ -627,35 +630,41 @@ static void drawForecastBlock() {
 
     display.setDrawColor(1);
     display.drawRFrame(fx, fy, WX_RAIL_W, WX_CARD_H, 4);
-    drawDitherBox(fx + 1, fy + 1, WX_RAIL_W - 2, 12, 1);   // rastrowy pasek pod etykieta
 
-    if (!forecasts[i].timestamp) continue;                  // pusta karta: tylko ramka
+    if (!forecasts[i].timestamp) continue;                 // pusta karta: tylko ramka
 
     struct tm fl;
     localtime_r(&forecasts[i].timestamp, &fl);
-    char label[10];
-    strftime(label, sizeof(label), "%a %d", &fl);
+    const int wd = (fl.tm_wday == 0) ? 6 : fl.tm_wday - 1;   // 0 = poniedzialek
+    char label[24];
+    snprintf(label, sizeof(label), "%s %d", fullWeekDays[wd], fl.tm_mday);
 
+    // Nagłówek karty: czarna wstęga + biały tekst (jak pasek miasta na dashboardzie).
+    display.setDrawColor(1);
+    display.drawBox(fx + 1, fy + 1, WX_RAIL_W - 2, 13);
+    display.setDrawColor(0);
     display.setFont(u8g2_font_helvB10_tf);
     display.setCursor(fx + 8, fy + 12);
     display.print(label);
+    display.setDrawColor(1);
 
-    drawWeatherSymbol(display, fx + 46, fy + 37, forecasts[i].icon, 50);   // mini 50x50
+    // Ikona mini 50x50: r <= 30 wybiera bitmapę 50 px (r NIE skaluje!).
+    drawWeatherSymbol(display, fx + 42, fy + 39, forecasts[i].icon, 25);
 
     display.setFont(u8g2_font_helvB14_tf);
     char ft[10];
     snprintf(ft, sizeof(ft), "%.0f\xB0" "C", forecasts[i].temp);
-    display.setCursor(fx + 78, fy + 30);
+    display.setCursor(fx + 80, fy + 31);
     display.print(ft);
 
     display.setFont(u8g2_font_helvB08_tf);
     char fr[12];
     snprintf(fr, sizeof(fr), "%.1f mm", forecasts[i].rain);
-    display.setCursor(fx + 78, fy + 42);
+    display.setCursor(fx + 80, fy + 43);
     display.print(fr);
 
-    // Pasek opadu: ramka 70x7 + wypelnienie proporcjonalne do 0..maxRain (legenda: "mm" wyzej).
-    const int barX = fx + 78, barY = fy + 50, barW = 70, barH = 7;
+    // Pasek opadu: ramka 68x7 + wypełnienie proporcjonalne do 0..maxRain (legenda: "mm" wyżej).
+    const int barX = fx + 80, barY = fy + 50, barW = 68, barH = 7;
     display.drawFrame(barX, barY, barW, barH);
     float r = forecasts[i].rain / maxRain;
     if (r < 0.0f) r = 0.0f;

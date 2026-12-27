@@ -709,21 +709,31 @@ static void drawAstronomyBlock() {
   }
 }
 
-// Prawy dolny róg: odczyt z czujnika SHTC3
+// Prawa strona, pas 236..276: karta z odczytem SHTC3.
 static void drawSensorBlock() {
+  display.setDrawColor(1);
+  display.drawRFrame(WX_RAIL_X, WX_INDOOR_Y, WX_RAIL_W, WX_INDOOR_H, 4);
+  drawDitherBox(WX_RAIL_X + 1, WX_INDOOR_Y + 1, WX_RAIL_W - 2, 11, 1);
+
+  display.setFont(u8g2_font_helvB08_tf);
+  display.setCursor(WX_RAIL_X + 8, WX_INDOOR_Y + 11);  // (238, 247)
+  display.print("WEWNATRZ");
+
   if (!hasSensor) return;
+
   sensors_event_t hum, tmp;
   shtc3.getEvent(&hum, &tmp);
-  display.setFont(u8g2_font_helvB10_tf);
-  display.setCursor(226, 178);
-  display.print("Sensor:");
-  display.setFont(u8g2_font_helvB12_tf);
-  char s1[20], s2[20];
-  snprintf(s1, sizeof(s1), "%.1f\xB0""C", tmp.temperature);
-  snprintf(s2, sizeof(s2), "%.1f%%", hum.relative_humidity);
-  display.setCursor(226, 196);
+
+  char s1[20], s2[16];
+  snprintf(s1, sizeof(s1), "%.1f\xB0" "C", tmp.temperature);
+  snprintf(s2, sizeof(s2), "%.0f%%", hum.relative_humidity);
+
+  display.setFont(u8g2_font_helvB14_tf);
+  display.setCursor(WX_RAIL_X + 10, WX_INDOOR_Y + 33);  // (240, 269)
   display.print(s1);
-  display.setCursor(226, 214);
+
+  const int w2 = display.getStrWidth(s2);
+  display.setCursor(WX_RAIL_X + WX_RAIL_W - w2 - 10, WX_INDOOR_Y + 33);
   display.print(s2);
 }
 

@@ -417,6 +417,98 @@ void drawBatteryInfo() {
 }
 
 // -----------------------------------------------------------------------------
+// WEATHER BOARD: GEOMETRIA I POMOCNIKI WIZUALNE
+// -----------------------------------------------------------------------------
+// Układ 400x300: wstęga 0..21, hero 24..186, łuk dnia 190..252,
+// szyna kart 24..230 + karta wnętrza 236..276, footer 276..300.
+static constexpr int WX_MARGIN   = 6;    // margines boczny
+static constexpr int WX_BAND_H   = 22;   // wysokość czarnej wstęgi nagłówka
+static constexpr int WX_HERO_X0  = 0;    // lewa kolumna
+static constexpr int WX_HERO_Y0  = 24;
+static constexpr int WX_HERO_W   = 226;
+static constexpr int WX_HERO_H   = 162;
+static constexpr int WX_RAIL_X   = 230;  // prawa szyna kart
+static constexpr int WX_RAIL_W   = 164;
+static constexpr int WX_CARD_Y0  = 24;
+static constexpr int WX_CARD_H   = 66;
+static constexpr int WX_CARD_GAP = 4;
+static constexpr int WX_INDOOR_Y = 236;  // karta wnętrza
+static constexpr int WX_INDOOR_H = 40;
+static constexpr int WX_FOOT_Y   = 280;
+
+// Bramki geometrii: zły układ nie wejdzie na urządzenie (błąd kompilacji).
+static_assert(WX_HERO_X0 + WX_HERO_W < WX_RAIL_X, "hero nachodzi na szynę");
+static_assert(WX_RAIL_X + WX_RAIL_W <= DISPLAY_W - WX_MARGIN, "szyna poza ekranem");
+static_assert(WX_CARD_Y0 + FORECAST_COUNT * WX_CARD_H +
+              (FORECAST_COUNT - 1) * WX_CARD_GAP <= WX_INDOOR_Y, "karty nachodzą na wnętrze");
+static_assert(WX_HERO_Y0 + WX_HERO_H <= 186, "hero za wysoko");
+static_assert(WX_INDOOR_Y + WX_INDOOR_H <= WX_FOOT_Y - 4, "wnętrze nachodzi na stopkę");
+static_assert(WX_FOOT_Y + 20 <= DISPLAY_H, "footer poza ekranem");
+
+// Raster 1-bitowy (atrapa szarości): 1 = 6 % (rzadkie punkty), 2 = 50 % (szachownica),
+// 3 = 75 % (siatka).
+static void drawDitherBox(int x, int y, int w, int h, uint8_t pattern) {
+  if (w <= 0 || h <= 0) return;
+  display.setDrawColor(1);
+  for (int j = 0; j < h; j++) {
+    for (int i = 0; i < w; i++) {
+      bool on = false;
+      if (pattern == 1)      on = ((i & 3) == 0) && ((j & 3) == 0);
+      else if (pattern == 2) on = ((i + j) & 1) == 0;
+      else if (pattern == 3) on = ((i & 1) == 0) || ((j & 1) == 0);
+      if (on) display.drawPixel(x + i, y + j);
+    }
+  }
+}
+
+// Największy font temperatury mieszczący liczbę + znacznik stopni w maxWidth.
+// Ustawia font i zwraca zmierzoną szerokość tekstu w outWidth.
+static void setTempFont(const char* text, int maxWidth, int& outWidth) {
+  static const uint8_t* const candidates[] = {
+    u8g2_font_logisoso46_tn, u8g2_font_logisoso38_tn, u8g2_font_logisoso30_tn
+  };
+  for (uint8_t i = 0; i < 3; i++) {
+    display.setFont(candidates[i]);
+    outWidth = display.getStrWidth(text);
+    if (outWidth + 28 <= maxWidth) return;
+  }
+}
+
+// Strzałka wiatru: deg = kierunek, Z KTÓREGO wieje (OWM), grot w stronę deg+180.
+static void drawWindArrow(int cx, int cy, int r, int windDeg) {
+  const float a = (windDeg + 180.0f) * DEG_TO_RAD;
+  const int dx = (int)lroundf(sinf(a) * r);
+  const int dy = (int)lroundf(-cosf(a) * r);
+  display.setDrawColor(1);
+  display.drawLine(cx - dx / 2, cy - dy / 2, cx + dx / 2, cy + dy / 2);
+  const float h1 = a + 2.6f, h2 = a - 2.6f;
+  const int tipX = cx + dx / 2, tipY = cy + dy / 2;
+  display.drawLine(tipX, tipY, tipX - (int)lroundf(sinf(h1) * 6), tipY + (int)lroundf(cosf(h1) * 6));
+  display.drawLine(tipX, tipY, tipX - (int)lroundf(sinf(h2) * 6), tipY + (int)lroundf(cosf(h2) * 6));
+}
+
+// Postęp dnia 0..1 między wschodem i zachodem; -1 gdy brak danych.
+static float dayProgress(time_t sunrise, time_t sunset, time_t now) {
+  if (sunrise < MIN_VALID_TIME || sunset <= sunrise) return -1.0f;
+  float p = (float)(now - sunrise) / (float)(sunset - sunrise);
+  if (p < 0.0f) p = 0.0f;
+  if (p > 1.0f) p = 1.0f;
+  return p;
+}
+
+// Test przy starcie: czysta matematyka + dostępność kropki dziesiętnej w logisoso.
+static void wxSelfTest() {
+  const bool okMid   = fabsf(dayProgress(1700000000, 1700043200, 1700021600) - 0.5f) < 0.001f;
+  const bool okInv   = dayProgress(0, 0, 1700000000) < 0.0f;
+  const bool okClamp = fabsf(dayProgress(1700000000, 1700043200, 1700050000) - 1.0f) < 0.001f;
+  display.setFont(u8g2_font_logisoso46_tn);
+  const bool okDot   = display.getStrWidth("21.4") > display.getStrWidth("214");
+  Serial.printf("[WX-SELFTEST] mid=%d inv=%d clamp=%d dot=%d -> %s\n",
+                okMid, okInv, okClamp, okDot,
+                (okMid && okInv && okClamp && okDot) ? "OK" : "FAIL");
+}
+
+// -----------------------------------------------------------------------------
 // DRAW: WEATHER BOARD (VIEW 2)
 // Layout (400x300):
 //   Top bar  (y 0..19):  city name + date + time
@@ -1250,6 +1342,8 @@ void setup() {
     // żeby nie trzeba było klikać przyciskiem przez kolejne widoki.
     currentView = 3;
   }
+
+  wxSelfTest();  // self-test układu/geometrii — wynik na serialu
 }
 
 // -----------------------------------------------------------------------------

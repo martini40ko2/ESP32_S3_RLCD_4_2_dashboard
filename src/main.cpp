@@ -767,28 +767,23 @@ void drawWeatherBoard(struct tm timeinfo) {
   drawWeatherTopBar(timeinfo);
 
   if (!weather.valid) {
-    display.setFont(u8g2_font_helvB12_tf);
+    // Stan bez danych: sam komunikat + stopka (bez pustych ramek kart).
+    display.setFont(u8g2_font_helvB14_tf);
     drawCenteredText(150, "Brak danych pogody");
+    display.setFont(u8g2_font_helvB08_tf);
+    drawCenteredText(172, "polacz Wi-Fi i ustaw klucz OWM");
+    drawWeatherFooter();
     return;
   }
 
-  drawCurrentWeatherBlock();
+  // Rastrowy separator lewej kolumny i prawej szyny (y 24..276).
+  drawDitherBox(228, WX_CARD_Y0, 2, WX_FOOT_Y - 4 - WX_CARD_Y0, 2);
 
-  // Divider: current weather | forecast
-  display.drawVLine(199, 16, 144);
-
-  drawForecastBlock();
-
-  // Divider: top half | bottom half
-  display.drawHLine(0, 161, DISPLAY_W);
-
-  drawAstronomyBlock();
-
-  // Divider before sensor
-  display.drawVLine(220, 162, 138);
-
-  drawSensorBlock();
-  drawWeatherFooter();
+  drawCurrentWeatherBlock();   // lewa góra: bohater dnia
+  drawForecastBlock();         // prawa szyna: 3 karty prognozy
+  drawAstronomyBlock();        // lewy dół: łuk dnia + Księżyc
+  drawSensorBlock();           // prawy dół: karta wnętrza
+  drawWeatherFooter();         // stopka
 }
 
 // -----------------------------------------------------------------------------

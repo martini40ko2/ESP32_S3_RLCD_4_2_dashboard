@@ -1,5 +1,22 @@
-// ESP32 S3 RLCD 4.2 Dashboard
-// Waveshare ESP32-S3-RLCD-4.2 (7", 1920x1280, ST7305)
+// ESP32-S3 RLCD 4.2 Dashboard — firmware
+// Waveshare ESP32-S3-RLCD-4.2 (ST7305, 400x300, U8g2 R1)
+//
+// Układ pliku (kolejność definicji = kolejność zależności, patrz AGENTS.md par. 11):
+//   1. includes + piny sprzętowe
+//   2. stałe wyświetlacza, czasu i pogody
+//   3. stan aplikacji (globalne) + obiekty (display, czujnik)
+//   4. modele danych (Weather, Forecast)
+//   5. lokalizacja + etykiety kierunku wiatru
+//   6. dane 7-segmentowe
+//   7. pomocnicze rysowanie (segmenty, tekst wyśrodkowany)
+//   8. narzędzia (czas, kalendarz, przycisk, bateria)
+//   9. rysowanie widoków
+//  10. OpenWeatherMap (pobieranie)
+//  11. Wi-Fi / NTP
+//  12. tryb konfiguracyjny (SoftAP + HTTP)
+//  13. obsługa widoków
+//  14. setup()
+//  15. loop()
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
@@ -16,7 +33,7 @@
 #include "config.h"
 
 // -----------------------------------------------------------------------------
-// HARDWARE CONFIGURATION
+// 1. HARDWARE CONFIGURATION
 // -----------------------------------------------------------------------------
 #define PIN_SCK   11    // SPI clock
 #define PIN_MOSI  12    // SPI data
@@ -30,79 +47,46 @@
 #define I2C_SCL   14
 
 // -----------------------------------------------------------------------------
-// DISPLAY CONFIGURATION
+// 2. DISPLAY, TIME & WEATHER CONSTANTS
 // -----------------------------------------------------------------------------
 static const int DISPLAY_W = 400;
 static const int DISPLAY_H = 300;
 
-// -----------------------------------------------------------------------------
-// WIFI & NTP CONFIGURATION (wartości pochodzą z NVS, patrz config.h)
-// -----------------------------------------------------------------------------
-AppConfig g_cfg;                             // konfiguracja z NVS
-const long  gmtOffset      = 3600;           // UTC+1 (Poland)
-const int   daylightOffset = 3600;           // DST offset
-
-// -----------------------------------------------------------------------------
-// OPENWEATHERMAP CONFIGURATION (z NVS: g_cfg.owm_api_key itd.)
-// -----------------------------------------------------------------------------
+const long gmtOffset      = 3600;   // UTC+1 (Poland)
+const int  daylightOffset = 3600;   // DST offset
 
 static const constexpr time_t  MIN_VALID_TIME    = 1700000000;
 static const constexpr uint8_t FORECAST_COUNT    = 3;
 static const constexpr int8_t  FORECAST_HOUR     = 13;
 static const constexpr unsigned long WEATHER_UPD = 10UL * 60UL * 1000UL; // 10 min
 
+static const constexpr unsigned long DEFAULT_SYNC_INTERVAL = 6UL * 60UL * 60UL * 1000UL; // 6 h
+
+// Jedno uśpienie widoku pogody; dashboard śpi do najbliższej pełnej sekundy.
+static const constexpr uint64_t WEATHER_SLEEP_US = 60ULL * 1000000ULL;
+
+// Faza Księżyca: czas referencyjnego nowiu i długość miesiąca synodycznego.
+static const constexpr time_t MOON_EPOCH_S       = 947182440;
+static const constexpr double SYNODIC_MONTH_DAYS = 29.53058867;
+
 // -----------------------------------------------------------------------------
-// STATE
+// 3. STATE
 // -----------------------------------------------------------------------------
+AppConfig g_cfg;                             // konfiguracja z NVS
+
 int currentView = 0;
 
-unsigned long lastSyncMillis   = 0;
+unsigned long lastSyncMillis    = 0;
 unsigned long lastWeatherMillis = 0;
-unsigned long syncInterval = 6UL * 60 * 60 * 1000; // 6 h (nadpisywane z NVS w setup())
+unsigned long syncInterval      = DEFAULT_SYNC_INTERVAL; // nadpisywane z NVS w setup()
 
-// -----------------------------------------------------------------------------
 // DISPLAY & SENSOR OBJECTS
-// -----------------------------------------------------------------------------
 U8G2_ST7305_300X400_F_4W_HW_SPI display(U8G2_R1, PIN_CS, PIN_DC, PIN_RST);
 Adafruit_SHTC3 shtc3;
 bool hasSensor = false;
 
 // -----------------------------------------------------------------------------
-// LOCALIZATION (POLISH)
-// -----------------------------------------------------------------------------
-const char* plMonths[] = {
-  "Styczen", "Luty",     "Marzec",    "Kwiecien", "Maj",      "Czerwiec",
-  "Lipiec",  "Sierpien", "Wrzesien",  "Pazdziernik", "Listopad", "Grudzien"
-};
-const char* weekDays[]     = { "Pn", "Wt", "Sr", "Cz", "Pt", "Sb", "Nd" };
-const char* miniWeekDays[] = { "P",  "W",  "S",  "C",  "P",  "S",  "N"  };
-
-// Wind direction abbreviations (N/NE/E/SE/S/SW/W/NW in 8 steps of 45 deg)
-const char* windDirLabel(uint16_t deg) {
-  static const char* dirs[] = { "N","NE","E","SE","S","SW","W","NW" };
-  return dirs[((deg + 22) % 360) / 45];
-}
-
-// -----------------------------------------------------------------------------
-// 7-SEGMENT DIGIT DATA (0-9)
-// Bits: 0=Top  1=Top-right  2=Bot-right  3=Bottom
-//       4=Bot-left  5=Top-left  6=Middle
-// -----------------------------------------------------------------------------
-const uint8_t digitData[10] = {
-  0b00111111, // 0
-  0b00000110, // 1
-  0b01011011, // 2
-  0b01001111, // 3
-  0b01100110, // 4
-  0b01101101, // 5
-  0b01111101, // 6
-  0b00000111, // 7
-  0b01111111, // 8
-  0b01101111  // 9
-};
-
-// -----------------------------------------------------------------------------
-// WEATHER DATA STRUCTURES
+// 4. WEATHER DATA STRUCTURES
 // -----------------------------------------------------------------------------
 struct Weather {
   String description = "Brak danych";
@@ -122,7 +106,41 @@ struct Forecast {
 } forecasts[FORECAST_COUNT];
 
 // -----------------------------------------------------------------------------
-// DRAWING PRIMITIVES
+// 5. LOCALIZATION (POLISH)
+// -----------------------------------------------------------------------------
+const char* plMonths[] = {
+  "Styczen", "Luty",     "Marzec",    "Kwiecien", "Maj",      "Czerwiec",
+  "Lipiec",  "Sierpien", "Wrzesien",  "Pazdziernik", "Listopad", "Grudzien"
+};
+const char* weekDays[]     = { "Pn", "Wt", "Sr", "Cz", "Pt", "Sb", "Nd" };
+const char* miniWeekDays[] = { "P",  "W",  "S",  "C",  "P",  "S",  "N"  };
+
+// Wind direction abbreviations (N/NE/E/SE/S/SW/W/NW in 8 steps of 45 deg)
+const char* windDirLabel(uint16_t deg) {
+  static const char* dirs[] = { "N","NE","E","SE","S","SW","W","NW" };
+  return dirs[((deg + 22) % 360) / 45];
+}
+
+// -----------------------------------------------------------------------------
+// 6. 7-SEGMENT DIGIT DATA (0-9)
+// Bits: 0=Top  1=Top-right  2=Bot-right  3=Bottom
+//       4=Bot-left  5=Top-left  6=Middle
+// -----------------------------------------------------------------------------
+const uint8_t digitData[10] = {
+  0b00111111, // 0
+  0b00000110, // 1
+  0b01011011, // 2
+  0b01001111, // 3
+  0b01100110, // 4
+  0b01101101, // 5
+  0b01111101, // 6
+  0b00000111, // 7
+  0b01111111, // 8
+  0b01101111  // 9
+};
+
+// -----------------------------------------------------------------------------
+// 7. DRAWING PRIMITIVES
 // -----------------------------------------------------------------------------
 
 void drawHSeg(int x, int y, int l, int t) {
@@ -152,6 +170,13 @@ void drawDigit(int x, int y, int d, int w, int h, int t) {
   if (seg & 0x40) drawHSeg(x + gap, y + h/2,          w - 2*gap, t); // Middle
 }
 
+// Wypisuje tekst wyśrodkowany w poziomie na całej szerokości ekranu.
+// Font musi ustawić wywołujący — getStrWidth() zależy od aktywnego fontu.
+static void drawCenteredText(int baselineY, const char* text) {
+  display.setCursor((DISPLAY_W - display.getStrWidth(text)) / 2, baselineY);
+  display.print(text);
+}
+
 // Weather icon: maps OWM icon code to a short ASCII label for U8g2 display
 // Returns a 3-5 char label drawn with a small monospace font
 const char* weatherIconLabel(const String& icon) {
@@ -167,9 +192,11 @@ const char* weatherIconLabel(const String& icon) {
   return "???";
 }
 
+// -----------------------------------------------------------------------------
+// 8. UTILITIES
+// -----------------------------------------------------------------------------
 
-
-// String formatTime (time_t -> "HH:MM")
+// time_t -> "HH:MM"
 String formatTime(time_t v) {
   if (!v) return "--:--";
   struct tm l;
@@ -178,10 +205,6 @@ String formatTime(time_t v) {
   strftime(s, sizeof(s), "%H:%M", &l);
   return String(s);
 }
-
-// -----------------------------------------------------------------------------
-// UTILITIES
-// -----------------------------------------------------------------------------
 
 int daysInMonth(int month, int year) {
   if (month == 2)
@@ -192,6 +215,34 @@ int daysInMonth(int month, int year) {
 
 bool buttonPressed() {
   return digitalRead(KEY_PIN) == LOW;
+}
+
+// Odbicie styków: pierwsze zbocze + kontrola po 50 ms (blokujące, jak w oryginale).
+static bool buttonPressedDebounced() {
+  if (!buttonPressed()) return false;
+  delay(50);
+  return buttonPressed();
+}
+
+// Czeka na zwolnienie przycisku — zapobiega wielokrotnemu przełączeniu widoku.
+static void waitForButtonRelease() {
+  while (buttonPressed()) { delay(10); }
+}
+
+// Uśpienie lekkie: wybudzenie timerem albo zboczem LOW na przycisku.
+// WOLNO wołać tylko w widokach 0 i 2 — widoki 1 i 3 muszą trzymać USB przy życiu.
+static void lightSleep(uint64_t wakeUs) {
+  esp_sleep_enable_timer_wakeup(wakeUs);
+  gpio_wakeup_enable((gpio_num_t)KEY_PIN, GPIO_INTR_LOW_LEVEL);
+  esp_sleep_enable_gpio_wakeup();
+  esp_light_sleep_start();
+}
+
+// Czy wybudził nas przycisk (z krótkim odbiciem styków)?
+static bool wokeByButton() {
+  if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_GPIO) return false;
+  delay(50);
+  return buttonPressed();
 }
 
 // --- Kalibracja wskazania baterii -----------------------------------------
@@ -269,7 +320,7 @@ void drawCalendars(struct tm timeinfo) {
 
   const int mainX = 5, cellW = 35, cellH = 24, gridY = startY + 25;
   char monthHeader[40];
-  sprintf(monthHeader, "%s %04d", plMonths[month], year);
+  snprintf(monthHeader, sizeof(monthHeader), "%s %04d", plMonths[month], year);
   display.setFont(u8g2_font_helvB14_tf);
   display.setCursor(mainX + 5, startY);
   display.print(monthHeader);
@@ -305,7 +356,7 @@ void drawCalendars(struct tm timeinfo) {
   display.drawVLine(256, startY - 15, 195);
 
   const int miniX = 265, miniCellW = 18, miniCellH = 18, miniGridY = startY + 22;
-  sprintf(monthHeader, "%s %04d", plMonths[nextMonth], nextYear);
+  snprintf(monthHeader, sizeof(monthHeader), "%s %04d", plMonths[nextMonth], nextYear);
   display.setFont(u8g2_font_helvB10_tf);
   display.setCursor(miniX + 5, startY);
   display.print(monthHeader);
@@ -341,7 +392,7 @@ void drawEnvironment() {
   display.drawHLine(256, lineY, 144);
   display.setFont(u8g2_font_helvB12_tf);
   char envStr[30];
-  sprintf(envStr, "%.1f\xB0""C  %.1f%%", temp.temperature, humidity.relative_humidity);
+  snprintf(envStr, sizeof(envStr), "%.1f\xB0""C  %.1f%%", temp.temperature, humidity.relative_humidity);
   int textW   = display.getStrWidth(envStr);
   int centerX = 256 + (144 - textW) / 2;
   display.setCursor(centerX, lineY + 28);
@@ -373,17 +424,15 @@ void drawBatteryInfo() {
 //   Right col(x 200..399, y 20..159): 3-day forecast
 //   Bottom   (y 160..299): astronomy (sunrise/sunset/moon) + sensor
 // -----------------------------------------------------------------------------
-void drawWeatherBoard(struct tm timeinfo) {
-  // ---- TOP BAR ----
+static void drawWeatherTopBar(const struct tm& t) {
   char dateStr[32], timeStr[10];
-  strftime(dateStr, sizeof(dateStr), "%a %d.%m.%Y", &timeinfo);
-  strftime(timeStr, sizeof(timeStr), "%H:%M", &timeinfo);
+  strftime(dateStr, sizeof(dateStr), "%a %d.%m.%Y", &t);
+  strftime(timeStr, sizeof(timeStr), "%H:%M", &t);
 
   display.setFont(u8g2_font_helvB10_tf);
   display.setCursor(2, 12);
   display.print(g_cfg.display_city);
 
-  display.setFont(u8g2_font_helvB10_tf);
   int dateW = display.getStrWidth(dateStr);
   display.setCursor((DISPLAY_W - dateW) / 2, 12);
   display.print(dateStr);
@@ -394,61 +443,56 @@ void drawWeatherBoard(struct tm timeinfo) {
   display.print(timeStr);
 
   display.drawHLine(0, 15, DISPLAY_W);
+}
 
-  if (!weather.valid) {
-    display.setFont(u8g2_font_helvB12_tf);
-    const char* msg = "Brak danych pogody";
-    display.setCursor((DISPLAY_W - display.getStrWidth(msg)) / 2, 150);
-    display.print(msg);
-    return;
-  }
-
-  // ---- CURRENT WEATHER (left half) ----
+// Lewa połowa: bieżąca pogoda (symbol, temperatura, opis, wiatr, wilgotność, ciśnienie)
+static void drawCurrentWeatherBlock() {
   // Big weather symbol (moved up to align with temperature, avoid description overlap)
   drawWeatherSymbol(display, 50, 38, weather.icon, 28);
 
   // Temperature (big)
   display.setFont(u8g2_font_helvB24_tf);
   char tempStr[12];
-  sprintf(tempStr, "%.1f\xB0""C", weather.temp);
+  snprintf(tempStr, sizeof(tempStr), "%.1f\xB0""C", weather.temp);
   display.setCursor(90, 60);
   display.print(tempStr);
 
   // Feels like
   display.setFont(u8g2_font_helvB10_tf);
   char feelsStr[20];
-  sprintf(feelsStr, "odcz. %.1f\xB0""C", weather.feelsLike);
+  snprintf(feelsStr, sizeof(feelsStr), "odcz. %.1f\xB0""C", weather.feelsLike);
   display.setCursor(90, 74);
   display.print(feelsStr);
 
   // Description
-  display.setFont(u8g2_font_helvB10_tf);
   display.setCursor(2, 90);
   display.print(weather.description.c_str());
 
   // Wind
   char windStr[24];
-  sprintf(windStr, "Wiatr: %.1fm/s %s", weather.wind, windDirLabel(weather.windDeg));
+  snprintf(windStr, sizeof(windStr), "Wiatr: %.1fm/s %s", weather.wind, windDirLabel(weather.windDeg));
   display.setFont(u8g2_font_helvB08_tf);
   display.setCursor(2, 104);
   display.print(windStr);
 
   // Humidity + pressure
   char humStr[20], presStr[20];
-  sprintf(humStr, "Wilg: %u%%", weather.humidity);
-  sprintf(presStr, "%u hPa", weather.pressure);
+  snprintf(humStr, sizeof(humStr), "Wilg: %u%%", weather.humidity);
+  snprintf(presStr, sizeof(presStr), "%u hPa", weather.pressure);
   display.setCursor(2, 116);
   display.print(humStr);
   display.setCursor(2, 128);
   display.print(presStr);
+}
 
-  // Divider
-  display.drawVLine(199, 16, 144);
+// Prawa połowa: prognoza 3-dniowa (3 kolumny po 66 px)
+static void drawForecastBlock() {
+  const int colW  = 66;   // szerokość kolumny
+  const int textW = 60;   // obszar centrowania tekstu w kolumnie
 
-  // ---- FORECAST (right half, 3 columns of ~66px each) ----
   for (uint8_t i = 0; i < FORECAST_COUNT; i++) {
     if (!forecasts[i].timestamp) continue;
-    int fx = 203 + i * 66;
+    int fx = 203 + i * colW;
 
     struct tm fl;
     localtime_r(&forecasts[i].timestamp, &fl);
@@ -457,7 +501,7 @@ void drawWeatherBoard(struct tm timeinfo) {
 
     display.setFont(u8g2_font_helvB08_tf);
     int lw = display.getStrWidth(label);
-    display.setCursor(fx + (60 - lw) / 2, 30);
+    display.setCursor(fx + (textW - lw) / 2, 30);
     display.print(label);
 
     // Symbol
@@ -466,27 +510,39 @@ void drawWeatherBoard(struct tm timeinfo) {
     // Temp
     display.setFont(u8g2_font_helvB10_tf);
     char ft[10];
-    sprintf(ft, "%.0f\xB0""C", forecasts[i].temp);
+    snprintf(ft, sizeof(ft), "%.0f\xB0""C", forecasts[i].temp);
     int fw = display.getStrWidth(ft);
-    display.setCursor(fx + (60 - fw) / 2, 108);
+    display.setCursor(fx + (textW - fw) / 2, 108);
     display.print(ft);
 
     // Rain
     char fr[10];
-    sprintf(fr, "%.1fmm", forecasts[i].rain);
+    snprintf(fr, sizeof(fr), "%.1fmm", forecasts[i].rain);
     display.setFont(u8g2_font_helvB08_tf);
     int frw = display.getStrWidth(fr);
-    display.setCursor(fx + (60 - frw) / 2, 120);
+    display.setCursor(fx + (textW - frw) / 2, 120);
     display.print(fr);
 
     // Vertical separators between forecast columns
     if (i < FORECAST_COUNT - 1)
       display.drawVLine(fx + 65, 16, 144);
   }
+}
 
-  // ---- BOTTOM: astronomy + sensor ----
-  display.drawHLine(0, 161, DISPLAY_W);
+// Nazwa fazy Księżyca dla podanego czasu (wiek w dniach liczony od znanego nowiu)
+static const char* moonPhaseName(time_t now) {
+  double age = fmod(difftime(now, MOON_EPOCH_S) / 86400.0, SYNODIC_MONTH_DAYS);
+  if (age < 0) age += SYNODIC_MONTH_DAYS;
+  if (age < 1.85)  return "Nów";
+  if (age < 7.38)  return "Przebywa";
+  if (age < 14.77) return "Pierwsza kw.";
+  if (age < 16.61) return "Pelnia";
+  if (age < 23.15) return "Ostatnia kw.";
+  return "Zanika";
+}
 
+// Wschód / zachód słońca + faza Księżyca
+static void drawAstronomyBlock() {
   // Sunrise / sunset (times shifted right to avoid label overlap)
   display.setFont(u8g2_font_helvB10_tf);
   display.setCursor(2, 178);
@@ -507,45 +563,36 @@ void drawWeatherBoard(struct tm timeinfo) {
   if (now >= MIN_VALID_TIME) {
     drawMoonSymbol(display, 170, 185, 18, now);
     display.setFont(u8g2_font_helvB08_tf);
-    // Moon phase name
-    double age = fmod(difftime(now, 947182440) / 86400.0, 29.53058867);
-    if (age < 0) age += 29.53058867;
-    const char* phaseName =
-      age < 1.85  ? "Nów"           :
-      age < 7.38  ? "Przebywa"      :
-      age < 14.77 ? "Pierwsza kw."  :
-      age < 16.61 ? "Pelnia"        :
-      age < 23.15 ? "Ostatnia kw."  : "Zanika";
     display.setCursor(148, 218);
-    display.print(phaseName);
+    display.print(moonPhaseName(now));
   }
+}
 
-  // Divider before sensor
-  display.drawVLine(220, 162, 138);
+// Prawy dolny róg: odczyt z czujnika SHTC3
+static void drawSensorBlock() {
+  if (!hasSensor) return;
+  sensors_event_t hum, tmp;
+  shtc3.getEvent(&hum, &tmp);
+  display.setFont(u8g2_font_helvB10_tf);
+  display.setCursor(226, 178);
+  display.print("Sensor:");
+  display.setFont(u8g2_font_helvB12_tf);
+  char s1[20], s2[20];
+  snprintf(s1, sizeof(s1), "%.1f\xB0""C", tmp.temperature);
+  snprintf(s2, sizeof(s2), "%.1f%%", hum.relative_humidity);
+  display.setCursor(226, 196);
+  display.print(s1);
+  display.setCursor(226, 214);
+  display.print(s2);
+}
 
-  // Sensor data (bottom right)
-  if (hasSensor) {
-    sensors_event_t hum, tmp;
-    shtc3.getEvent(&hum, &tmp);
-    display.setFont(u8g2_font_helvB10_tf);
-    display.setCursor(226, 178);
-    display.print("Sensor:");
-    display.setFont(u8g2_font_helvB12_tf);
-    char s1[20], s2[20];
-    sprintf(s1, "%.1f\xB0""C", tmp.temperature);
-    sprintf(s2, "%.1f%%", hum.relative_humidity);
-    display.setCursor(226, 196);
-    display.print(s1);
-    display.setCursor(226, 214);
-    display.print(s2);
-  }
-
-  // Last update time
+// Stopka: znacznik czasu ostatniej aktualizacji + podpowiedź przycisku
+static void drawWeatherFooter() {
   display.setFont(u8g2_font_helvB08_tf);
   char updStr[30];
-  struct tm updTm;
   time_t lastUpd = lastWeatherMillis ? (time(nullptr) - (millis() - lastWeatherMillis) / 1000) : 0;
   if (lastUpd > 0) {
+    struct tm updTm;
     localtime_r(&lastUpd, &updTm);
     strftime(updStr, sizeof(updStr), "Akt. %H:%M", &updTm);
   } else {
@@ -560,46 +607,78 @@ void drawWeatherBoard(struct tm timeinfo) {
   display.print("< widok");
 }
 
+void drawWeatherBoard(struct tm timeinfo) {
+  drawWeatherTopBar(timeinfo);
+
+  if (!weather.valid) {
+    display.setFont(u8g2_font_helvB12_tf);
+    drawCenteredText(150, "Brak danych pogody");
+    return;
+  }
+
+  drawCurrentWeatherBlock();
+
+  // Divider: current weather | forecast
+  display.drawVLine(199, 16, 144);
+
+  drawForecastBlock();
+
+  // Divider: top half | bottom half
+  display.drawHLine(0, 161, DISPLAY_W);
+
+  drawAstronomyBlock();
+
+  // Divider before sensor
+  display.drawVLine(220, 162, 138);
+
+  drawSensorBlock();
+  drawWeatherFooter();
+}
+
 // -----------------------------------------------------------------------------
-// DRAW: SERVICE MODE
+// DRAW: PANEL NAGŁÓWKA (wspólny dla trybu serwisowego i konfiguracji)
 // -----------------------------------------------------------------------------
-void drawServiceMode(struct tm timeinfo) {
+static void drawInfoPanelHeader(const char* title, int iconY, int titleY) {
   display.setDrawColor(1);
   display.drawFrame(10, 10, 380, 280);
   display.drawFrame(12, 12, 376, 276);
 
   display.setFont(u8g2_font_open_iconic_embedded_6x_t);
   int iconW = display.getStrWidth("C");
-  display.setCursor((DISPLAY_W - iconW) / 2, 90);
+  display.setCursor((DISPLAY_W - iconW) / 2, iconY);
   display.print("C");
 
   display.setFont(u8g2_font_helvB18_tf);
-  const char* title = "SERVICE MODE";
-  display.setCursor((DISPLAY_W - display.getStrWidth(title)) / 2, 140);
+  display.setCursor((DISPLAY_W - display.getStrWidth(title)) / 2, titleY);
   display.print(title);
+}
 
-  display.setFont(u8g2_font_helvB12_tf);
-  const char* info1 = "USB port is now active.";
-  const char* info2 = "You can safely upload code.";
-  display.setCursor((DISPLAY_W - display.getStrWidth(info1)) / 2, 180);
-  display.print(info1);
-  display.setCursor((DISPLAY_W - display.getStrWidth(info2)) / 2, 205);
-  display.print(info2);
-
+static void drawExitHint(int y) {
   display.setFont(u8g2_font_helvB08_tf);
-  char timeStr[24];
-  sprintf(timeStr, "System time: %02d:%02d:%02d",
-          timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_sec);
-  display.setCursor((DISPLAY_W - display.getStrWidth(timeStr)) / 2, 250);
-  display.print(timeStr);
-
-  const char* exitStr = "[ Press KEY to return ]";
-  display.setCursor((DISPLAY_W - display.getStrWidth(exitStr)) / 2, 270);
-  display.print(exitStr);
+  drawCenteredText(y, "[ Press KEY to return ]");
 }
 
 // -----------------------------------------------------------------------------
-// OPENWEATHERMAP: HTTP HELPERS
+// DRAW: SERVICE MODE
+// -----------------------------------------------------------------------------
+void drawServiceMode(struct tm timeinfo) {
+  drawInfoPanelHeader("SERVICE MODE", 90, 140);
+
+  display.setFont(u8g2_font_helvB12_tf);
+  drawCenteredText(180, "USB port is now active.");
+  drawCenteredText(205, "You can safely upload code.");
+
+  display.setFont(u8g2_font_helvB08_tf);
+  char timeStr[24];
+  snprintf(timeStr, sizeof(timeStr), "System time: %02d:%02d:%02d",
+           timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_sec);
+  drawCenteredText(250, timeStr);
+
+  drawExitHint(270);
+}
+
+// -----------------------------------------------------------------------------
+// 10. OPENWEATHERMAP: HTTP HELPERS
 // -----------------------------------------------------------------------------
 static bool readHttpOk(WiFiClientSecure& client) {
   String statusLine = client.readStringUntil('\n');
@@ -626,7 +705,7 @@ static String owmPath(const char* endpoint) {
 }
 
 // -----------------------------------------------------------------------------
-// OPENWEATHERMAP: FETCH
+// 10. OPENWEATHERMAP: FETCH
 // -----------------------------------------------------------------------------
 void fetchWeather() {
   WiFiClientSecure c;
@@ -634,6 +713,7 @@ void fetchWeather() {
   if (!c.connect("api.openweathermap.org", 443)) return;
   if (!sendOwmGet(c, owmPath("weather"))) { c.stop(); return; }
 
+  // Filtr deserializacji: tylko pola, których faktycznie używamy.
   JsonDocument f;
   f["main"]["temp"] = f["main"]["feels_like"] = true;
   f["main"]["humidity"] = f["main"]["pressure"] = true;
@@ -665,6 +745,7 @@ void fetchForecast() {
   if (!c.connect("api.openweathermap.org", 443)) return;
   if (!sendOwmGet(c, owmPath("forecast"))) { c.stop(); return; }
 
+  // Filtr deserializacji: 40 slotów 3-godzinnych, tylko potrzebne pola.
   JsonDocument f;
   JsonArray list = f["list"].to<JsonArray>();
   for (uint8_t i = 0; i < 40; i++) {
@@ -711,9 +792,9 @@ void fetchForecast() {
         // Same day: pick the closest hour to FORECAST_HOUR
         if (abs(local.tm_hour - FORECAST_HOUR) < abs(prev.tm_hour - FORECAST_HOUR)) {
           forecasts[selected - 1].timestamp = ts;
-          forecasts[selected - 1].temp      = a["main"]["temp"]      | 0.0f;
-          forecasts[selected - 1].humidity  = a["main"]["humidity"]  | 0;
-          forecasts[selected - 1].rain      = a["rain"]["3h"]        | 0.0f;
+          forecasts[selected - 1].temp      = a["main"]["temp"]     | 0.0f;
+          forecasts[selected - 1].humidity  = a["main"]["humidity"] | 0;
+          forecasts[selected - 1].rain      = a["rain"]["3h"]       | 0.0f;
           forecasts[selected - 1].icon      = String((const char*)(a["weather"][0]["icon"] | ""));
         }
         continue;
@@ -730,32 +811,37 @@ void fetchForecast() {
 }
 
 // -----------------------------------------------------------------------------
-// WIFI & NTP SYNCHRONIZATION
+// 11. WIFI & NTP SYNCHRONIZATION
 // -----------------------------------------------------------------------------
+// Ekran "Connecting..." — kropki pokazują postęp prób łączenia.
+static void drawConnectingScreen(int attempts) {
+  display.clearBuffer();
+  display.setFont(u8g2_font_open_iconic_www_6x_t);
+  int iconW = display.getStrWidth("Q");
+  display.setCursor((DISPLAY_W - iconW) / 2, 140);
+  display.print("Q");
+
+  display.setFont(u8g2_font_helvB14_tf);
+  char connStr[20];
+  snprintf(connStr, sizeof(connStr), "Connecting%.*s", attempts % 4, "...");
+  drawCenteredText(180, connStr);
+  display.sendBuffer();
+}
+
 void syncTimeNTP() {
   if (strlen(g_cfg.wifi_ssid) == 0) {   // brak SSID -> nie wisimy 20 s na próbach
     Serial.println("[WiFi] Brak SSID - pomijam synchronizację.");
     lastSyncMillis = millis();
     return;
   }
+
   Serial.print("Connecting to Wi-Fi...");
   WiFi.mode(WIFI_STA);
   WiFi.begin(g_cfg.wifi_ssid, g_cfg.wifi_password);
 
   int attempts = 0;
   while (WiFi.status() != WL_CONNECTED && attempts < 40) {
-    display.clearBuffer();
-    display.setFont(u8g2_font_open_iconic_www_6x_t);
-    int iconW = display.getStrWidth("Q");
-    display.setCursor((DISPLAY_W - iconW) / 2, 140);
-    display.print("Q");
-    display.setFont(u8g2_font_helvB14_tf);
-    char connStr[20];
-    strcpy(connStr, "Connecting");
-    for (int i = 0; i < attempts % 4; i++) strcat(connStr, ".");
-    display.setCursor((DISPLAY_W - display.getStrWidth(connStr)) / 2, 180);
-    display.print(connStr);
-    display.sendBuffer();
+    drawConnectingScreen(attempts);
     delay(500);
     Serial.print(".");
     attempts++;
@@ -769,9 +855,7 @@ void syncTimeNTP() {
     display.setCursor((DISPLAY_W - iconW) / 2, 140);
     display.print("Q");
     display.setFont(u8g2_font_helvB14_tf);
-    const char* ok = "Connected!";
-    display.setCursor((DISPLAY_W - display.getStrWidth(ok)) / 2, 180);
-    display.print(ok);
+    drawCenteredText(180, "Connected!");
     display.sendBuffer();
 
     Serial.println("\nConnected! Syncing time...");
@@ -784,9 +868,7 @@ void syncTimeNTP() {
     // Fetch weather while WiFi is up
     display.clearBuffer();
     display.setFont(u8g2_font_helvB14_tf);
-    const char* wstr = "Pobieranie pogody...";
-    display.setCursor((DISPLAY_W - display.getStrWidth(wstr)) / 2, 160);
-    display.print(wstr);
+    drawCenteredText(160, "Pobieranie pogody...");
     display.sendBuffer();
     fetchWeather();
     fetchForecast();
@@ -794,9 +876,7 @@ void syncTimeNTP() {
   } else {
     Serial.println("\nNo Wi-Fi.");
     display.setFont(u8g2_font_helvB14_tf);
-    const char* err = "Wi-Fi Error!";
-    display.setCursor((DISPLAY_W - display.getStrWidth(err)) / 2, 160);
-    display.print(err);
+    drawCenteredText(160, "Wi-Fi Error!");
     display.sendBuffer();
     delay(3000);
   }
@@ -825,9 +905,8 @@ void refreshWeatherOverWifi() {
   WiFi.mode(WIFI_OFF);
 }
 
-
 // =============================================================================
-// CONFIG MODE (VIEW 3) – SoftAP + serwer HTTP z formularzem konfiguracji
+// 12. CONFIG MODE (VIEW 3) – SoftAP + serwer HTTP z formularzem konfiguracji
 // UWAGA: w tym trybie NIE używamy żadnego uśpienia (port USB musi żyć).
 // =============================================================================
 static const IPAddress CFG_AP_IP(192, 168, 4, 1);
@@ -912,6 +991,12 @@ static void handleConfigRoot() {
   httpServer.send(200, "text/html; charset=utf-8", h);
 }
 
+// Przekierowanie 302 (WebServer nie ma setRedirect/redirect)
+static void sendRedirect(const char* location) {
+  httpServer.sendHeader("Location", location, true);
+  httpServer.send(302, "text/plain", "");
+}
+
 static void handleConfigSave() {
   auto arg = [](const char* n) -> String {
     return httpServer.hasArg(n) ? httpServer.arg(n) : String();
@@ -928,8 +1013,7 @@ static void handleConfigSave() {
   long hours = sSync.toInt();
   if (hours < 1 || hours > 168) {
     saveStatusMsg = "Błąd: interwał musi być w zakresie 1-168 godzin.";
-    httpServer.sendHeader("Location", "/", true);
-    httpServer.send(302, "text/plain", "");
+    sendRedirect("/");
     return;
   }
 
@@ -998,54 +1082,139 @@ static void stopConfigAP() {
 
 // ekran trybu konfiguracji
 void drawConfigMode(struct tm timeinfo) {
-  display.setDrawColor(1);
-  display.drawFrame(10, 10, 380, 280);
-  display.drawFrame(12, 12, 376, 276);
+  (void)timeinfo;   // ekran nie zależy od czasu
 
-  display.setFont(u8g2_font_open_iconic_embedded_6x_t);
-  int iconW = display.getStrWidth("C");
-  display.setCursor((DISPLAY_W - iconW) / 2, 80);
-  display.print("C");
-
-  display.setFont(u8g2_font_helvB18_tf);
-  const char* title = "CONFIG MODE";
-  display.setCursor((DISPLAY_W - display.getStrWidth(title)) / 2, 125);
-  display.print(title);
+  drawInfoPanelHeader("CONFIG MODE", 80, 125);
 
   display.setFont(u8g2_font_helvB12_tf);
-  const char* l1 = "Network (AP):";
-  display.setCursor((DISPLAY_W - display.getStrWidth(l1)) / 2, 152);
-  display.print(l1);
-  display.setCursor((DISPLAY_W - display.getStrWidth(g_cfg.ap_ssid)) / 2, 172);
-  display.print(g_cfg.ap_ssid);
+  drawCenteredText(152, "Network (AP):");
+  drawCenteredText(172, g_cfg.ap_ssid);
 
   String passStr = "Password: ";
   passStr += g_cfg.ap_password;
-  display.setCursor((DISPLAY_W - display.getStrWidth(passStr.c_str())) / 2, 196);
-  display.print(passStr);
+  drawCenteredText(196, passStr.c_str());
 
-  display.setFont(u8g2_font_helvB12_tf);
   String ipStr = "http://" + WiFi.softAPIP().toString();
-  display.setCursor((DISPLAY_W - display.getStrWidth(ipStr.c_str())) / 2, 222);
-  display.print(ipStr);
+  drawCenteredText(222, ipStr.c_str());
 
   display.setFont(u8g2_font_helvB08_tf);
   char stStr[32];
   snprintf(stStr, sizeof(stStr), "Clients connected: %d", (int)WiFi.softAPgetStationNum());
-  display.setCursor((DISPLAY_W - display.getStrWidth(stStr)) / 2, 238);
-  display.print(stStr);
+  drawCenteredText(238, stStr);
 
-  const char* l4 = "Connect your phone to this network and open the URL.";
-  display.setCursor((DISPLAY_W - display.getStrWidth(l4)) / 2, 252);
-  display.print(l4);
-
-  const char* exitStr = "[ Press KEY to return ]";
-  display.setCursor((DISPLAY_W - display.getStrWidth(exitStr)) / 2, 270);
-  display.print(exitStr);
+  drawCenteredText(252, "Connect your phone to this network and open the URL.");
+  drawExitHint(270);
 }
 
 // -----------------------------------------------------------------------------
-// SETUP
+// 13. VIEW HANDLERS
+// -----------------------------------------------------------------------------
+
+// Okresowa synchronizacja czasu i pogody (poza trybem konfiguracyjnym).
+static void handlePeriodicSync() {
+  // W trybie CONFIG (AP aktywny) nie dotykamy WiFi STA!
+  if (inConfigMode) return;
+  if (strlen(g_cfg.wifi_ssid) == 0) return;
+
+  // Periodic NTP re-sync (keeps WiFi off normally)
+  if (millis() - lastSyncMillis > syncInterval)
+    syncTimeNTP();
+
+  // Periodic weather update (without NTP)
+  if (weather.valid && millis() - lastWeatherMillis > WEATHER_UPD)
+    refreshWeatherOverWifi();
+}
+
+// Nieblokujący odczyt czasu lokalnego.
+// getLocalTime() blokuje do 5 s, gdy czas nie jest zsynchronizowany (rok <= 2016)
+// -> przycisk "nie reaguje"; dlatego czytamy time()/localtime_r() bez czekania.
+static struct tm readLocalTime() {
+  struct tm tmNow{};
+  time_t nowTs = time(nullptr);
+  if (nowTs < MIN_VALID_TIME) {
+    struct tm zero = { 0, 0, 0, 1, 0, 69, 4, 0, 0 };
+    tmNow = zero;
+  } else {
+    localtime_r(&nowTs, &tmNow);
+  }
+  return tmNow;
+}
+
+// VIEW 0: DASHBOARD — clock, calendars, sensor; light sleep do pełnej sekundy.
+static void handleDashboardView(struct tm timeinfo) {
+  display.clearBuffer();
+  drawBatteryInfo();
+  drawClock(timeinfo);
+  drawCalendars(timeinfo);
+  drawEnvironment();
+  display.sendBuffer();
+
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  uint64_t sleepUs = 1000000ULL - tv.tv_usec;
+  lightSleep(sleepUs);
+
+  if (wokeByButton()) {
+    currentView = 2;  // 0 -> weather
+    waitForButtonRelease();
+  }
+}
+
+// VIEW 1: SERVICE MODE — bez uśpienia, port USB aktywny.
+static void handleServiceView(struct tm timeinfo) {
+  if (buttonPressedDebounced()) {
+    currentView = 3;  // 1 -> config (AP + web)
+    waitForButtonRelease();
+  }
+  if (currentView == 1) {
+    display.clearBuffer();
+    drawServiceMode(timeinfo);
+    display.sendBuffer();
+    delay(100);
+  }
+}
+
+// VIEW 2: WEATHER BOARD — light sleep 60 s lub wybudzenie przyciskiem.
+static void handleWeatherView(struct tm timeinfo) {
+  display.clearBuffer();
+  drawWeatherBoard(timeinfo);
+  display.sendBuffer();
+
+  lightSleep(WEATHER_SLEEP_US);
+
+  if (wokeByButton()) {
+    currentView = 1;  // 2 -> service mode
+    waitForButtonRelease();
+  }
+}
+
+// VIEW 3: CONFIG MODE (SoftAP + HTTP) — BEZ UŚPIENIA!
+// Port USB musi pozostać aktywny (wgrywanie firmware).
+static void handleConfigView(struct tm timeinfo) {
+  if (!inConfigMode) startConfigAP();
+
+  // Priorytet: obsługa HTTP. Ekran odświeżamy raz na sekundę (e-ink jest wolny),
+  // dzięki czemu serwer odpowiada natychmiast.
+  httpServer.handleClient();
+
+  static unsigned long lastCfgDraw = 0;
+  if (millis() - lastCfgDraw > 1000) {
+    lastCfgDraw = millis();
+    display.clearBuffer();
+    drawConfigMode(timeinfo);
+    display.sendBuffer();
+  }
+  delay(2);
+
+  if (buttonPressedDebounced()) {
+    stopConfigAP();
+    currentView = 0;   // 3 -> dashboard
+    waitForButtonRelease();
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 14. SETUP
 // -----------------------------------------------------------------------------
 void setup() {
   Serial.begin(115200);
@@ -1084,134 +1253,23 @@ void setup() {
 }
 
 // -----------------------------------------------------------------------------
-// MAIN LOOP
+// 15. MAIN LOOP
 // VIEW 0: Dashboard (calendar + clock + sensor)
 // VIEW 1: Service mode (USB upload)
 // VIEW 2: Weather board (current + 3-day forecast)
-// Button: short press cycles 0 -> 2 -> 1 -> 0
+// VIEW 3: Config mode (SoftAP + HTTP)
+// Button: short press cycles 0 -> 2 -> 1 -> 3 -> 0
 // -----------------------------------------------------------------------------
 void loop() {
-  // Periodic NTP re-sync (keeps WiFi off normally)
-  // W trybie CONFIG (AP aktywny) nie dotykamy WiFi STA!
-  if (!inConfigMode) {
-    if (strlen(g_cfg.wifi_ssid) > 0 && millis() - lastSyncMillis > syncInterval)
-      syncTimeNTP();
+  handlePeriodicSync();
 
-    // Periodic weather update (without NTP)
-    if (strlen(g_cfg.wifi_ssid) > 0 && weather.valid &&
-        millis() - lastWeatherMillis > WEATHER_UPD)
-      refreshWeatherOverWifi();
-  }
+  struct tm timeinfo = readLocalTime();
 
-  // UWAGA: getLocalTime() blokuje do 5 s, gdy czas nie jest zsynchronizowany
-  // (rok <= 2016) -> przycisk "nie reaguje". Używamy nieblokującego odczytu.
-  struct tm tmNow{};
-  time_t nowTs = time(nullptr);
-  if (nowTs < MIN_VALID_TIME) {
-    struct tm zero = { 0, 0, 0, 1, 0, 69, 4, 0, 0 };
-    tmNow = zero;
-  } else {
-    localtime_r(&nowTs, &tmNow);
-  }
-  struct tm &timeinfo = tmNow;
-
-  // ================================================================
-  // VIEW 0: DASHBOARD
-  // ================================================================
-  if (currentView == 0) {
-    display.clearBuffer();
-    drawBatteryInfo();
-    drawClock(timeinfo);
-    drawCalendars(timeinfo);
-    drawEnvironment();
-    display.sendBuffer();
-
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    uint64_t sleepUs = 1000000ULL - tv.tv_usec;
-    esp_sleep_enable_timer_wakeup(sleepUs);
-    gpio_wakeup_enable((gpio_num_t)KEY_PIN, GPIO_INTR_LOW_LEVEL);
-    esp_sleep_enable_gpio_wakeup();
-    esp_light_sleep_start();
-
-    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
-      delay(50);
-      if (buttonPressed()) {
-        currentView = 2;  // 0 -> weather
-        while (buttonPressed()) { delay(10); }
-      }
-    }
-  }
-
-  // ================================================================
-  // VIEW 1: SERVICE MODE
-  // ================================================================
-  else if (currentView == 1) {
-    if (buttonPressed()) {
-      delay(50);
-      if (buttonPressed()) {
-        currentView = 3;  // 1 -> config (AP + web)
-        while (buttonPressed()) { delay(10); }
-      }
-    }
-    if (currentView == 1) {
-      display.clearBuffer();
-      drawServiceMode(timeinfo);
-      display.sendBuffer();
-      delay(100);
-    }
-  }
-
-  // ================================================================
-  // VIEW 2: WEATHER BOARD
-  // ================================================================
-  else if (currentView == 2) {
-    display.clearBuffer();
-    drawWeatherBoard(timeinfo);
-    display.sendBuffer();
-
-    // Sleep 60s or wake on button
-    esp_sleep_enable_timer_wakeup(60ULL * 1000000ULL);
-    gpio_wakeup_enable((gpio_num_t)KEY_PIN, GPIO_INTR_LOW_LEVEL);
-    esp_sleep_enable_gpio_wakeup();
-    esp_light_sleep_start();
-
-    if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO) {
-      delay(50);
-      if (buttonPressed()) {
-        currentView = 1;  // 2 -> service mode
-        while (buttonPressed()) { delay(10); }
-      }
-    }
-  }
-
-  // ================================================================
-  // VIEW 3: CONFIG MODE (SoftAP + HTTP)  — BEZ UŚPIENIA!
-  // Port USB musi pozostać aktywny (wgrywanie firmware).
-  // ================================================================
-  else if (currentView == 3) {
-    if (!inConfigMode) startConfigAP();
-
-    // Priorytet: obsługa HTTP. Ekran odświeżamy raz na sekundę (e-ink jest wolny),
-    // dzięki czemu serwer odpowiada natychmiast.
-    httpServer.handleClient();
-
-    static unsigned long lastCfgDraw = 0;
-    if (millis() - lastCfgDraw > 1000) {
-      lastCfgDraw = millis();
-      display.clearBuffer();
-      drawConfigMode(timeinfo);
-      display.sendBuffer();
-    }
-    delay(2);
-
-    if (buttonPressed()) {
-      delay(50);
-      if (buttonPressed()) {
-        stopConfigAP();
-        currentView = 0;   // 3 -> dashboard
-        while (buttonPressed()) { delay(10); }
-      }
-    }
+  switch (currentView) {
+    case 0: handleDashboardView(timeinfo); break;
+    case 1: handleServiceView(timeinfo);   break;
+    case 2: handleWeatherView(timeinfo);   break;
+    case 3: handleConfigView(timeinfo);    break;
+    default: break;
   }
 }

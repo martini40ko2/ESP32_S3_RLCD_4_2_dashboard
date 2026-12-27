@@ -557,19 +557,29 @@ static void drawCurrentWeatherBlock() {
   // Ikona pełna 100x100 (r > 30 wybiera bitmapę 100x100 — r NIE skaluje).
   drawWeatherSymbol(display, 58, top + 70, weather.icon, 100);   // środek (58, 94)
 
+  // Część całkowita dużym fontem (logisoso ma tylko cyfry), ułamek i "C" małym —
+  // dzięki temu wygląd nie zależy od tego, czy font zawiera kropkę dziesiętną.
   char tempStr[12];
   snprintf(tempStr, sizeof(tempStr), "%.1f", weather.temp);
+  char* dot = strchr(tempStr, '.');
+  const char* fracPart = dot ? dot : "";
+  if (dot) *dot = '\0';
 
   const int tx = 116;
   int tw = 0;
-  setTempFont(tempStr, WX_HERO_W - tx - 8, tw);        // max 102 px
+  setTempFont(tempStr, WX_HERO_W - tx - 44, tw);       // rezerwa na ".N" + "°C"
   display.setCursor(tx, top + 76);                     // baseline 100
   display.print(tempStr);
 
+  display.setFont(u8g2_font_helvB10_tf);
+  display.setCursor(tx + tw + 1, top + 76);
+  display.print(fracPart);
+  const int fw = display.getStrWidth(fracPart);
+
   // Znacznik stopni + "C" (logisoso nie ma glyphu stopnia).
-  display.drawCircle(tx + tw + 9, top + 48, 4);        // środek (tx+tw+9, 72)
+  display.drawCircle(tx + tw + fw + 7, top + 48, 4);   // środek (…, 72)
   display.setFont(u8g2_font_helvB14_tf);
-  display.setCursor(tx + tw + 15, top + 62);           // baseline 86
+  display.setCursor(tx + tw + fw + 13, top + 62);      // baseline 86
   display.print("C");
 
   // Odczuwalna.

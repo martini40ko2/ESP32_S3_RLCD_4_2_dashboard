@@ -630,7 +630,7 @@ static void drawForecastBlock() {
     display.setCursor(fx + 8, fy + 12);
     display.print(label);
 
-    drawWeatherSymbol(display, fx + 46, fy + 40, forecasts[i].icon, 50);   // mini 50x50
+    drawWeatherSymbol(display, fx + 46, fy + 37, forecasts[i].icon, 50);   // mini 50x50
 
     display.setFont(u8g2_font_helvB14_tf);
     char ft[10];
@@ -702,9 +702,9 @@ static void drawAstronomyBlock() {
   display.print(s);
 
   if (now >= MIN_VALID_TIME) {
-    drawMoonSymbol(display, 22, 265, 11, now);
+    drawMoonSymbol(display, 22, 262, 10, now);
     display.setFont(u8g2_font_helvB08_tf);
-    display.setCursor(40, 269);
+    display.setCursor(40, 266);
     display.print(moonPhaseName(now));
   }
 }

@@ -510,31 +510,39 @@ static void wxSelfTest() {
 
 // -----------------------------------------------------------------------------
 // DRAW: WEATHER BOARD (VIEW 2)
-// Layout (400x300):
-//   Top bar  (y 0..19):  city name + date + time
-//   Left col (x 0..199, y 20..159): current weather
-//   Right col(x 200..399, y 20..159): 3-day forecast
-//   Bottom   (y 160..299): astronomy (sunrise/sunset/moon) + sensor
+// Układ "poster" (400x300):
+//   Wstęga  (y 0..21):               miasto + data + godzina, inwersja
+//   Hero    (x 0..225,  y 24..185):  ikona 100x100, duża temperatura, opis, wskaźniki
+//   Łuk     (x 0..226,  y 186..252): wschód/zachód + pozycja słońca, księżyc
+//   Szyna   (x 230..393, y 24..230): 3 karty prognozy; karta wnętrza 236..276
+//   Stopka  (y 276..299):            "< widok" + czas aktualizacji
 // -----------------------------------------------------------------------------
 static void drawWeatherTopBar(const struct tm& t) {
   char dateStr[32], timeStr[10];
   strftime(dateStr, sizeof(dateStr), "%a %d.%m.%Y", &t);
   strftime(timeStr, sizeof(timeStr), "%H:%M", &t);
 
+  // Czarna wstęga + tekst inwersją (kolor 0 pisze "białe" piksele na czerni).
+  display.setDrawColor(1);
+  display.drawBox(0, 0, DISPLAY_W, WX_BAND_H);
+  display.setDrawColor(0);
+
   display.setFont(u8g2_font_helvB10_tf);
-  display.setCursor(2, 12);
+  display.setCursor(WX_MARGIN, 15);
   display.print(g_cfg.display_city);
 
+  display.setFont(u8g2_font_helvB08_tf);
   int dateW = display.getStrWidth(dateStr);
-  display.setCursor((DISPLAY_W - dateW) / 2, 12);
+  display.setCursor((DISPLAY_W - dateW) / 2, 15);
   display.print(dateStr);
 
   display.setFont(u8g2_font_helvB12_tf);
   int timeW = display.getStrWidth(timeStr);
-  display.setCursor(DISPLAY_W - timeW - 2, 12);
+  display.setCursor(DISPLAY_W - timeW - WX_MARGIN, 16);
   display.print(timeStr);
 
-  display.drawHLine(0, 15, DISPLAY_W);
+  display.setDrawColor(1);
+  display.drawHLine(0, WX_BAND_H, DISPLAY_W);
 }
 
 // Lewa połowa: bieżąca pogoda (symbol, temperatura, opis, wiatr, wilgotność, ciśnienie)

@@ -732,11 +732,14 @@ static void drawAstronomyBlock() {
 static void drawSensorBlock() {
   display.setDrawColor(1);
   display.drawRFrame(WX_RAIL_X, WX_INDOOR_Y, WX_RAIL_W, WX_INDOOR_H, 4);
-  drawDitherBox(WX_RAIL_X + 1, WX_INDOOR_Y + 1, WX_RAIL_W - 2, 11, 1);
 
-  display.setFont(u8g2_font_helvB08_tf);
-  display.setCursor(WX_RAIL_X + 8, WX_INDOOR_Y + 11);  // (238, 247)
+  // Nagłówek karty: czarna wstęga + biały tekst (jak w kartach pogody).
+  display.drawBox(WX_RAIL_X + 1, WX_INDOOR_Y + 1, WX_RAIL_W - 2, 13);
+  display.setDrawColor(0);
+  display.setFont(u8g2_font_helvB10_tf);
+  display.setCursor(WX_RAIL_X + 8, WX_INDOOR_Y + 12);
   display.print("WEWNATRZ");
+  display.setDrawColor(1);
 
   if (!hasSensor) return;
 

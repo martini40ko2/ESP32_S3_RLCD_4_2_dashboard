@@ -33,10 +33,19 @@ src/main.cpp              entire firmware: hardware, drawing, weather, views, co
 src/weather_icons.h       paletted PROGMEM bitmap decoder + drawWeatherSymbol()
 src/weathericons.h        PROGMEM icon data (100×100 and 50×50), ~430 KB of flash
 src/moonphases.h          moon-phase font/bitmaps + drawMoonSymbol()
-src/main.cpp.broken.bak   snapshot of the crash-looping rewrite — ignorable, safe to delete
 ```
 
-There is **no git repository**. Back up `src/main.cpp` before large edits.
+Git: the project **is** a git repository (`main`), pushed to
+`https://github.com/martini40ko2/ESP32_S3_RLCD_4_2_dashboard.git`.
+The GitHub repo uses **SHA-256 object format** — create any fresh clone/working copy with
+`git init --object-format=sha256`, otherwise fetch/push fails with
+`fatal: mismatched algorithms: client sha1; server sha256`. `.pio/` is gitignored.
+
+Commit before large edits instead of making `.bak` copies:
+
+```bash
+git add -A && git commit -m "…" && git push     # auth via Git Credential Manager
+```
 
 ---
 
@@ -226,7 +235,8 @@ U8g2 note: `getStrWidth()` requires `setFont()` first; centering is done with
    primitives → utilities → drawing → weather → network → config view → setup → loop.
 2. Work with **targeted `patch` edits** on the existing file. A wholesale rewrite already
    once replaced the display constructor and dropped `drawDigit` — both broke the device.
-3. Keep `main.cpp.broken.bak` untouched as a reminder of that failure; do not copy from it.
+3. Commit the working state (`git add -A && git commit`) before a large refactor, so a bad
+   change can be reverted with `git restore`/`git revert`.
 4. After editing: build (`-t upload` also builds), then verify with a short serial read
    (115200) that the banner `=== ESP32-S3 RLCD dashboard boot ===` appears and no
    `Guru Meditation` / `Rebooting` repeats.

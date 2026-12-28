@@ -38,33 +38,37 @@ inline void drawPalettedBitmap(U8G2 &display, int x, int y, const char *bmp) {
 // Returns full-size icon (100x100) or mini (50x50) depending on `mini`
 // Supports OWM numeric codes (01, 02...) AND textual names
 // ──────────────────────────────────────────────────────────────
-inline const char *weatherIconBitmap(const String &icon, bool mini) {
+inline const char *weatherIconBitmap(const char *icon, bool mini) {
+  if (icon == nullptr || icon[0] == '\0') return mini ? miniunknown : unknown;
+
+  auto has = [icon](const char* p) { return strncmp(icon, p, strlen(p)) == 0; };
+
   // OWM numeric codes (primary mapping)
-  if (icon.startsWith("01"))        return mini ? minisunny         : sunny;
-  if (icon.startsWith("02"))        return mini ? minipartlysunny   : partlysunny;
-  if (icon.startsWith("03"))        return mini ? minipartlycloudy  : partlycloudy;
-  if (icon.startsWith("04"))        return mini ? minimostlycloudy  : mostlycloudy;
-  if (icon.startsWith("09"))        return mini ? minichancerain    : chancerain;   // drizzle
-  if (icon.startsWith("10"))        return mini ? minirain          : rain;         // light rain
-  if (icon.startsWith("11"))        return mini ? minitstorms       : tstorms;
-  if (icon.startsWith("13"))        return mini ? minisleet         : snow;
-  if (icon.startsWith("50"))        return mini ? minifog           : fog;
-  
+  if (has("01"))        return mini ? minisunny         : sunny;
+  if (has("02"))        return mini ? minipartlysunny   : partlysunny;
+  if (has("03"))        return mini ? minipartlycloudy  : partlycloudy;
+  if (has("04"))        return mini ? minimostlycloudy  : mostlycloudy;
+  if (has("09"))        return mini ? minichancerain    : chancerain;   // drizzle
+  if (has("10"))        return mini ? minirain          : rain;         // light rain
+  if (has("11"))        return mini ? minitstorms       : tstorms;
+  if (has("13"))        return mini ? minisleet         : snow;
+  if (has("50"))        return mini ? minifog           : fog;
+
   // OWM textual fallback (when description or icon string contains specific text)
-  if (icon.startsWith("chancerain"))      return mini ? minichancerain      : chancerain;
-  if (icon.startsWith("chancesleet"))     return mini ? minichancesleet     : chancesleet;
-  if (icon.startsWith("chancesnow"))      return mini ? minichancesnow      : chancesnow;
-  if (icon.startsWith("chancestorms"))    return mini ? minichancestorms    : chancestorms;
-  if (icon.startsWith("chanceflurries"))  return mini ? minichanceflurries  : chanceflurries;
-  
+  if (has("chancerain"))      return mini ? minichancerain      : chancerain;
+  if (has("chancesleet"))     return mini ? minichancesleet     : chancesleet;
+  if (has("chancesnow"))      return mini ? minichancesnow      : chancesnow;
+  if (has("chancestorms"))    return mini ? minichancestorms    : chancestorms;
+  if (has("chanceflurries"))  return mini ? minichanceflurries  : chanceflurries;
+
   // Alternative names (if OWM description or custom code uses these)
-  if (icon.startsWith("clear"))           return mini ? miniclear           : clear;
-  if (icon.startsWith("cloudy"))          return mini ? minicloudy          : cloudy;
-  if (icon.startsWith("hazy"))            return mini ? minihazy            : hazy;
-  if (icon.startsWith("flurries"))        return mini ? miniflurries        : flurries;
-  if (icon.startsWith("sleet"))           return mini ? minisleet           : sleet;
-  if (icon.startsWith("snow"))            return mini ? minisnow            : snow;
-  
+  if (has("clear"))           return mini ? miniclear           : clear;
+  if (has("cloudy"))          return mini ? minicloudy          : cloudy;
+  if (has("hazy"))            return mini ? minihazy            : hazy;
+  if (has("flurries"))        return mini ? miniflurries        : flurries;
+  if (has("sleet"))           return mini ? minisleet           : sleet;
+  if (has("snow"))            return mini ? minisnow            : snow;
+
   return mini ? miniunknown : unknown;
 }
 
@@ -80,8 +84,8 @@ inline void getBitmapSize(const char *bmp, int &w, int &h) {
 // Draw weather icon centered at (cx, cy)
 // If r ≤ 30 → uses mini (50x50) icon, otherwise full (100x100)
 // ──────────────────────────────────────────────────────────────
-inline void drawWeatherSymbol(U8G2 &display, int cx, int cy, const String &icon, int r) {
-  if (icon.isEmpty()) return;
+inline void drawWeatherSymbol(U8G2 &display, int cx, int cy, const char *icon, int r) {
+  if (icon == nullptr || icon[0] == '\0') return;
 
   bool useMini = (r <= 30);
   const char *bmp = weatherIconBitmap(icon, useMini);

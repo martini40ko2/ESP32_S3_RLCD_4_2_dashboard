@@ -104,8 +104,8 @@ bool hasSensor = false;
 // 4. WEATHER DATA STRUCTURES
 // -----------------------------------------------------------------------------
 struct Weather {
-  String description = "Brak danych";
-  String icon;
+  char description[48] = "Brak danych";
+  char icon[8]         = "";
   float  temp      = 0, feelsLike = 0, wind = 0;
   uint16_t pressure = 0, windDeg  = 0;
   uint8_t  humidity = 0;
@@ -117,7 +117,7 @@ struct Forecast {
   time_t  timestamp = 0;
   float   temp      = 0, rain = 0;
   uint8_t humidity  = 0;
-  String  icon;
+  char    icon[8]   = "";
 } forecasts[FORECAST_COUNT];
 
 // -----------------------------------------------------------------------------
@@ -208,6 +208,12 @@ String formatTime(time_t v) {
   char s[6];
   strftime(s, sizeof(s), "%H:%M", &l);
   return String(s);
+}
+
+// Kopiuje C-string do bufora o stałym rozmiarze, zawsze kończy '\0'.
+static void copyCStr(char* dst, size_t cap, const char* src) {
+  strncpy(dst, src ? src : "", cap - 1);
+  dst[cap - 1] = '\0';
 }
 
 int daysInMonth(int month, int year) {
@@ -579,7 +585,7 @@ static void drawCurrentWeatherBlock() {
 
   // Opis pogody: OWM zwraca małe litery — pierwsza wielka, przycięcie do szerokości.
   char desc[40];
-  snprintf(desc, sizeof(desc), "%s", weather.description.c_str());
+  snprintf(desc, sizeof(desc), "%s", weather.description);
   if (desc[0] >= 'a' && desc[0] <= 'z') desc[0] = (char)(desc[0] - 32);
   display.setFont(u8g2_font_helvB12_tf);
   for (size_t len = strlen(desc); len > 3 && display.getStrWidth(desc) > WX_HERO_W - 2 * WX_MARGIN; len--)
@@ -888,8 +894,10 @@ void fetchWeather() {
   weather.windDeg     = d["wind"]["deg"]         | 0;
   weather.sunrise     = d["sys"]["sunrise"]      | 0;
   weather.sunset      = d["sys"]["sunset"]       | 0;
-  weather.description = String((const char*)(d["weather"][0]["description"] | ""));
-  weather.icon        = String((const char*)(d["weather"][0]["icon"]        | ""));
+  copyCStr(weather.description, sizeof(weather.description),
+           d["weather"][0]["description"] | "");
+  copyCStr(weather.icon, sizeof(weather.icon),
+           d["weather"][0]["icon"] | "");
   weather.valid       = true;
   lastWeatherMillis   = millis();
 }
@@ -950,7 +958,9 @@ void fetchForecast() {
           forecasts[selected - 1].temp      = a["main"]["temp"]     | 0.0f;
           forecasts[selected - 1].humidity  = a["main"]["humidity"] | 0;
           forecasts[selected - 1].rain      = a["rain"]["3h"]       | 0.0f;
-          forecasts[selected - 1].icon      = String((const char*)(a["weather"][0]["icon"] | ""));
+          copyCStr(forecasts[selected - 1].icon,
+                   sizeof(forecasts[selected - 1].icon),
+                   a["weather"][0]["icon"] | "");
         }
         continue;
       }
@@ -960,7 +970,8 @@ void fetchForecast() {
     forecasts[selected].temp      = a["main"]["temp"]     | 0.0f;
     forecasts[selected].humidity  = a["main"]["humidity"] | 0;
     forecasts[selected].rain      = a["rain"]["3h"]       | 0.0f;
-    forecasts[selected].icon      = String((const char*)(a["weather"][0]["icon"] | ""));
+    copyCStr(forecasts[selected].icon, sizeof(forecasts[selected].icon),
+             a["weather"][0]["icon"] | "");
     if (++selected == FORECAST_COUNT) break;
   }
 }

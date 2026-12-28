@@ -1,5 +1,6 @@
 #include "net_weather.h"
 #include "app_types.h"
+#include "domain_math.h"
 #include "board_config.h"
 #include "ui_primitives.h"
 #include "owm_ca_cert.h"
@@ -138,7 +139,7 @@ void fetchForecast() {
       localtime_r(&forecasts[selected - 1].timestamp, &prev);
       if (prev.tm_year == local.tm_year && prev.tm_yday == local.tm_yday) {
         // Same day: pick the closest hour to FORECAST_HOUR
-        if (abs(local.tm_hour - FORECAST_HOUR) < abs(prev.tm_hour - FORECAST_HOUR))
+        if (isBetterForecastHour(local.tm_hour, prev.tm_hour, FORECAST_HOUR))
           fillForecastEntry(forecasts[selected - 1], a);
         continue;
       }

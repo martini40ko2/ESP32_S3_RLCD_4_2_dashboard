@@ -27,12 +27,21 @@ and exposes a **phone-based configuration page** over its own Wi-Fi access point
 
 ```
 platformio.ini            board, framework, lib_deps, lib_extra_dirs
-include/config.h          AppConfig + loadConfig()/saveConfig()  (NVS / Preferences)
-include/owm_ca_cert.h     Sectigo CA cert for api.openweathermap.org (valid to 2036)
-src/main.cpp              entire firmware: hardware, drawing, weather, views, config AP
-src/weather_icons.h       paletted PROGMEM bitmap decoder + drawWeatherSymbol()
-src/weathericons.h        PROGMEM icon data (100×100 and 50×50), ~430 KB of flash
-src/moonphases.h          moon-phase font/bitmaps + drawMoonSymbol()
+include/board_config.h      pins, display size, battery calibration, `extern display`
+include/app_types.h         `enum class View`, Weather/Forecast, domain constants
+include/config.h            AppConfig + loadConfig()/saveConfig()  (NVS / Preferences)
+include/owm_ca_cert.h       Sectigo CA cert for api.openweathermap.org (valid to 2036)
+src/main.cpp                setup(), loop(), state machine only (~170 lines)
+src/ui_views.cpp/.h         the four views + WX_* geometry static_asserts
+src/ui_primitives.*         ­7-segment digits, centred text, wind arrow, headers
+src/hw_peripherals.*        button debounce, battery gauge, SHTC3, light sleep
+src/net_weather.*           OWM client (HTTPClient) + Wi-Fi/NTP sync
+src/config_portal.*         SoftAP + WebServer + PROGMEM HTML form
+src/domain_math.*           pure logic (calendar/moon/wind/forecast slot), host-testable
+src/weather_icons.h         paletted PROGMEM bitmap decoder + drawWeatherSymbol()
+src/weathericons.h          PROGMEM icon data (100×100 and 50×50), ~430 KB of flash
+src/moonphases.h            moon-phase font/bitmaps + drawMoonSymbol()
+test/test_domain/           Unity tests for domain_math (`pio test -e native`)
 ```
 
 Git: the project **is** a git repository (`main`), pushed to
@@ -44,8 +53,12 @@ The GitHub repo uses **SHA-256 object format** — create any fresh clone/workin
 Commit before large edits instead of making `.bak` copies:
 
 ```bash
-git add -A && git commit -m "…" && git push     # auth via Git Credential Manager
+git add src/main.cpp src/ui_views.cpp include/app_types.h    # stage explicit paths only!
+git commit -m "…" && git push                                # auth via Git Credential Manager
 ```
+
+Do **not** use `git add -A`: `platformio.ini` carries local `monitor_port` and `.hermes/`
+holds uncommitted working notes.
 
 Commits are **signed with SSH** (`gpg.format=ssh`, key `~/.ssh/id_ed25519`,
 `commit.gpgsign=true`). Local verification needs
@@ -105,16 +118,17 @@ At boot, if `wifi_ssid` is empty, `setup()` sets `currentView = 3`, so an unconf
 device starts straight in Config mode (no button juggling).
 
 View 2 is laid out as a poster, and its geometry is pinned by `WX_*` constants plus
-`static_assert`s in `src/main.cpp` (a wrong rectangle fails the build, not the panel):
+`static_assert`s in `src/ui_views.cpp` (a wrong rectangle fails the build, not the panel):
 inverted header band `0..21`; left column = hero (icon 100×100 centred at `(58,94)`,
 temperature in `logisoso46_tn` auto-fitted to 46/38/30 px, description, metrics strip);
 sun arc `cx=113, cy=236, Rx=98, Ry=46` with the moon row below it; right rail
 `x=230, w=164` holding three forecast cards (`h=66`, gap 4) plus the indoor card at
 `y=236`; footer from `y=280`. Card headings (the three forecast cards and the indoor
 card) are black bands with inverted text — `drawBox()` + `setDrawColor(0)` — because the
-ST7305 is 1-bit. `wxSelfTest()` (called at the end of `setup()`) prints
-`[WX-SELFTEST] mid=1 inv=1 clamp=1 dot=1 -> OK` on the serial port when the day-progress
-math and the `logisoso` decimal point are both fine.
+ST7305 is 1-bit. Pure geometry/calendar/moon math lives in `src/domain_math.cpp` and is
+covered by host tests (`pio test -e native`, needs a host gcc/g++). `fontDotSelfTest()`
+(called at the end of `setup()`) prints `[FONT-SELFTEST] dot=1 -> OK` when the `logisoso`
+decimal point exists — that check needs the real panel font, so it stays on-device.
 
 Time-dependent drawing must use a **non-blocking** read:
 

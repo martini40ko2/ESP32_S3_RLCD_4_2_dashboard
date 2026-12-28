@@ -2,6 +2,7 @@
 #include "ui_primitives.h"
 #include "board_config.h"
 #include "app_types.h"
+#include "domain_math.h"
 #include "hw_peripherals.h"
 #include "net_weather.h"
 #include "weather_icons.h"
@@ -18,12 +19,6 @@ const char* fullWeekDays[] = { "Poniedzialek", "Wtorek", "Sroda", "Czwartek",
                                "Piatek", "Sobota", "Niedziela" };
 const char* miniWeekDays[] = { "P",  "W",  "S",  "C",  "P",  "S",  "N"  };
 
-// Wind direction abbreviations (N/NE/E/SE/S/SW/W/NW in 8 steps of 45 deg)
-const char* windDirLabel(uint16_t deg) {
-  static const char* dirs[] = { "N","NE","E","SE","S","SW","W","NW" };
-  return dirs[((deg + 22) % 360) / 45];
-}
-
 // time_t -> "HH:MM"
 String formatTime(time_t v) {
   if (!v) return "--:--";
@@ -32,14 +27,6 @@ String formatTime(time_t v) {
   char s[6];
   strftime(s, sizeof(s), "%H:%M", &l);
   return String(s);
-}
-
-
-int daysInMonth(int month, int year) {
-  if (month == 2)
-    return ((year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)) ? 29 : 28;
-  if (month == 4 || month == 6 || month == 9 || month == 11) return 30;
-  return 31;
 }
 
 void drawClock(struct tm timeinfo) {
@@ -198,27 +185,6 @@ static_assert(WX_HERO_Y0 + WX_HERO_H <= 186, "hero za wysoko");
 static_assert(WX_INDOOR_Y + WX_INDOOR_H <= WX_FOOT_Y - 4, "wnętrze nachodzi na stopkę");
 static_assert(WX_FOOT_Y + 20 <= DISPLAY_H, "footer poza ekranem");
 
-// Postęp dnia 0..1 między wschodem i zachodem; -1 gdy brak danych.
-static float dayProgress(time_t sunrise, time_t sunset, time_t now) {
-  if (sunrise < MIN_VALID_TIME || sunset <= sunrise) return -1.0f;
-  float p = (float)(now - sunrise) / (float)(sunset - sunrise);
-  if (p < 0.0f) p = 0.0f;
-  if (p > 1.0f) p = 1.0f;
-  return p;
-}
-
-// Test przy starcie: czysta matematyka + dostępność kropki dziesiętnej w logisoso.
-void wxSelfTest() {
-  const bool okMid   = fabsf(dayProgress(1700000000, 1700043200, 1700021600) - 0.5f) < 0.001f;
-  const bool okInv   = dayProgress(0, 0, 1700000000) < 0.0f;
-  const bool okClamp = fabsf(dayProgress(1700000000, 1700043200, 1700050000) - 1.0f) < 0.001f;
-  display.setFont(u8g2_font_logisoso46_tn);
-  const bool okDot   = display.getStrWidth("21.4") > display.getStrWidth("214");
-  Serial.printf("[WX-SELFTEST] mid=%d inv=%d clamp=%d dot=%d -> %s\n",
-                okMid, okInv, okClamp, okDot,
-                (okMid && okInv && okClamp && okDot) ? "OK" : "FAIL");
-}
-
 static void drawWeatherTopBar(const struct tm& t) {
   char dateStr[32], timeStr[10];
   strftime(dateStr, sizeof(dateStr), "%a %d.%m.%Y", &t);
@@ -371,18 +337,6 @@ static void drawForecastBlock() {
     const int fill = (int)(r * (barW - 2));
     if (fill > 0) display.drawBox(barX + 1, barY + 1, fill, barH - 2);
   }
-}
-
-// Nazwa fazy Księżyca dla podanego czasu (wiek w dniach liczony od znanego nowiu)
-static const char* moonPhaseName(time_t now) {
-  double age = fmod(difftime(now, MOON_EPOCH_S) / 86400.0, SYNODIC_MONTH_DAYS);
-  if (age < 0) age += SYNODIC_MONTH_DAYS;
-  if (age < 1.85)  return "Now";
-  if (age < 7.38)  return "Przebywa";
-  if (age < 14.77) return "Pierwsza kw.";
-  if (age < 16.61) return "Pelnia";
-  if (age < 23.15) return "Ostatnia kw.";
-  return "Zanika";
 }
 
 // Łuk dnia (y 190..236) z pozycją Słońca "teraz" i fazą Księżyca pod nim.
@@ -552,4 +506,11 @@ void drawDashboard(struct tm timeinfo) {
   drawCalendars(timeinfo);
   drawEnvironment();
   display.sendBuffer();
+}
+
+// Test dostępności kropki dziesiętnej w logisoso (zależny od fontu/panelu).
+void fontDotSelfTest() {
+  display.setFont(u8g2_font_logisoso46_tn);
+  const bool okDot = display.getStrWidth("21.4") > display.getStrWidth("214");
+  Serial.printf("[FONT-SELFTEST] dot=%d -> %s\n", okDot, okDot ? "OK" : "FAIL");
 }

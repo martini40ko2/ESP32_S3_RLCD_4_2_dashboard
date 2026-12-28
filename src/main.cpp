@@ -151,7 +151,7 @@ void setup() {
     currentView = View::Config;
   }
 
-  wxSelfTest();
+  fontDotSelfTest();
 }
 
 // -----------------------------------------------------------------------------

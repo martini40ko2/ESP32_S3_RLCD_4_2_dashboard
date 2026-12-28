@@ -92,6 +92,7 @@ static View nextView(View v) {
 
 unsigned long lastSyncMillis    = 0;
 unsigned long lastWeatherMillis = 0;
+unsigned long lastWeatherAttemptMillis = 0;  // ostatnia PRÓBA (nie sukces)
 unsigned long syncInterval      = DEFAULT_SYNC_INTERVAL; // nadpisywane z NVS w setup()
 
 // DISPLAY & SENSOR OBJECTS
@@ -175,6 +176,7 @@ void drawVSeg(int x, int y, int l, int t) {
 }
 
 void drawDigit(int x, int y, int d, int w, int h, int t) {
+  if (d < 0 || d > 9) return;   // digitData[10]; poza zakresem to UB
   uint8_t seg = digitData[d];
   int gap = 2;
   display.setDrawColor(1);
@@ -192,21 +194,6 @@ void drawDigit(int x, int y, int d, int w, int h, int t) {
 static void drawCenteredText(int baselineY, const char* text) {
   display.setCursor((DISPLAY_W - display.getStrWidth(text)) / 2, baselineY);
   display.print(text);
-}
-
-// Weather icon: maps OWM icon code to a short ASCII label for U8g2 display
-// Returns a 3-5 char label drawn with a small monospace font
-const char* weatherIconLabel(const String& icon) {
-  if (icon.startsWith("01")) return "SUN";
-  if (icon.startsWith("02")) return "FEW";
-  if (icon.startsWith("03")) return "CLD";
-  if (icon.startsWith("04")) return "OVC";
-  if (icon.startsWith("09")) return "DRZ";
-  if (icon.startsWith("10")) return "RAN";
-  if (icon.startsWith("11")) return "THN";
-  if (icon.startsWith("13")) return "SNW";
-  if (icon.startsWith("50")) return "FOG";
-  return "???";
 }
 
 // -----------------------------------------------------------------------------
@@ -676,7 +663,7 @@ static void drawForecastBlock() {
 static const char* moonPhaseName(time_t now) {
   double age = fmod(difftime(now, MOON_EPOCH_S) / 86400.0, SYNODIC_MONTH_DAYS);
   if (age < 0) age += SYNODIC_MONTH_DAYS;
-  if (age < 1.85)  return "Nów";
+  if (age < 1.85)  return "Now";
   if (age < 7.38)  return "Przebywa";
   if (age < 14.77) return "Pierwsza kw.";
   if (age < 16.61) return "Pelnia";
@@ -1049,6 +1036,7 @@ void syncTimeNTP() {
     delay(3000);
   }
 
+  lastWeatherAttemptMillis = millis();
   lastSyncMillis = millis();
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
@@ -1058,6 +1046,7 @@ void syncTimeNTP() {
 // Connect WiFi only for a weather update (without NTP)
 void refreshWeatherOverWifi() {
   if (strlen(g_cfg.wifi_ssid) == 0) return;
+  lastWeatherAttemptMillis = millis();
   WiFi.mode(WIFI_STA);
   WiFi.begin(g_cfg.wifi_ssid, g_cfg.wifi_password);
   int attempts = 0;
@@ -1284,13 +1273,17 @@ static void handlePeriodicSync() {
   if (inConfigMode) return;
   if (strlen(g_cfg.wifi_ssid) == 0) return;
 
-  // Periodic NTP re-sync (keeps WiFi off normally)
+  // Okresowy re-sync czasu (sieć podnoszona tylko na czas synchronizacji).
   if (millis() - lastSyncMillis > syncInterval)
     syncTimeNTP();
 
-  // Periodic weather update (without NTP)
-  if (weather.valid && millis() - lastWeatherMillis > WEATHER_UPD)
+  // Pogoda: ponawiaj także po błędzie (weather.valid == false).
+  const bool stale = !weather.valid ||
+                     (millis() - lastWeatherMillis > WEATHER_UPD);
+  if (stale && millis() - lastWeatherAttemptMillis > WEATHER_UPD) {
+    lastWeatherAttemptMillis = millis();
     refreshWeatherOverWifi();
+  }
 }
 
 // Nieblokujący odczyt czasu lokalnego.

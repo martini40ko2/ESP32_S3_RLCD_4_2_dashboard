@@ -52,8 +52,9 @@
 static const int DISPLAY_W = 400;
 static const int DISPLAY_H = 300;
 
-const long gmtOffset      = 3600;   // UTC+1 (Poland)
-const int  daylightOffset = 3600;   // DST offset
+// Reguła POSIX dla Polski: CET/CEST, start ostatnia niedziela marca,
+// koniec ostatnia niedziela października o 03:00 UTC.
+static const char* TZ_RULE_PL = "CET-1CEST,M3.5.0,M10.5.0/3";
 
 static const constexpr time_t  MIN_VALID_TIME    = 1700000000;
 static const constexpr uint8_t FORECAST_COUNT    = 3;
@@ -1026,7 +1027,7 @@ void syncTimeNTP() {
     display.sendBuffer();
 
     Serial.println("\nConnected! Syncing time...");
-    configTime(gmtOffset, daylightOffset, g_cfg.ntp_server);
+    configTzTime(TZ_RULE_PL, g_cfg.ntp_server);
     struct tm timeinfo;
     if (getLocalTime(&timeinfo, 10000))
       Serial.println("Time synced!");

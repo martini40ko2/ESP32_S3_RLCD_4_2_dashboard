@@ -20,6 +20,7 @@
 
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <time.h>
 #include <SPI.h>
@@ -841,39 +842,45 @@ void drawServiceMode(struct tm timeinfo) {
 // -----------------------------------------------------------------------------
 // 10. OPENWEATHERMAP: HTTP HELPERS
 // -----------------------------------------------------------------------------
-static bool readHttpOk(WiFiClientSecure& client) {
-  String statusLine = client.readStringUntil('\n');
-  if (!statusLine.startsWith("HTTP/1.1 200") && !statusLine.startsWith("HTTP/1.0 200"))
+// Jedno żądanie HTTPS do OWM. HTTPClient obsługuje chunked, przekierowania
+// i timeouty; zwraca true tylko dla 200 + parsowalnego JSON.
+static bool owmRequest(const char* endpoint, const JsonDocument& filter,
+                       JsonDocument& out) {
+  String url = String("https://api.openweathermap.org/data/2.5/") + endpoint
+             + "?id=" + g_cfg.owm_city_id
+             + "&appid=" + g_cfg.owm_api_key
+             + "&units=metric&lang=" + g_cfg.weather_lang;
+
+  WiFiClientSecure client;
+  client.setCACert(OWM_CA_CERT);
+
+  HTTPClient http;
+  http.setConnectTimeout(5000);
+  http.setTimeout(5000);
+  if (!http.begin(client, url)) return false;
+
+  const int code = http.GET();
+  if (code != HTTP_CODE_OK) {
+    Serial.printf("[OWM] HTTP %d (%s)\n", code, endpoint);
+    http.end();
     return false;
-  String headerLine;
-  do { headerLine = client.readStringUntil('\n'); } while (headerLine.length() > 1);
-  return headerLine.length() == 1;
-}
+  }
 
-static bool sendOwmGet(WiFiClientSecure& client, const String& path) {
-  client.println(String("GET ") + path + " HTTP/1.1");
-  client.println("Host: api.openweathermap.org");
-  client.println("Connection: close");
-  client.println();
-  return readHttpOk(client);
-}
+  DeserializationError err = deserializeJson(
+      out, http.getStream(), DeserializationOption::Filter(filter));
+  http.end();
 
-static String owmPath(const char* endpoint) {
-  return String("/data/2.5/") + endpoint
-       + "?id=" + g_cfg.owm_city_id
-       + "&appid=" + g_cfg.owm_api_key
-       + "&units=metric&lang=" + g_cfg.weather_lang;
+  if (err) {
+    Serial.printf("[OWM] JSON %s (%s)\n", err.c_str(), endpoint);
+    return false;
+  }
+  return true;
 }
 
 // -----------------------------------------------------------------------------
 // 10. OPENWEATHERMAP: FETCH
 // -----------------------------------------------------------------------------
 void fetchWeather() {
-  WiFiClientSecure c;
-  c.setCACert(OWM_CA_CERT);
-  if (!c.connect("api.openweathermap.org", 443)) return;
-  if (!sendOwmGet(c, owmPath("weather"))) { c.stop(); return; }
-
   // Filtr deserializacji: tylko pola, których faktycznie używamy.
   JsonDocument f;
   f["main"]["temp"] = f["main"]["feels_like"] = true;
@@ -883,8 +890,7 @@ void fetchWeather() {
   f["sys"]["sunrise"] = f["sys"]["sunset"] = true;
 
   JsonDocument d;
-  if (deserializeJson(d, c, DeserializationOption::Filter(f))) { c.stop(); return; }
-  c.stop();
+  if (!owmRequest("weather", f, d)) return;
 
   weather.temp        = d["main"]["temp"]        | 0.0f;
   weather.feelsLike   = d["main"]["feels_like"]  | 0.0f;
@@ -902,12 +908,16 @@ void fetchWeather() {
   lastWeatherMillis   = millis();
 }
 
-void fetchForecast() {
-  WiFiClientSecure c;
-  c.setCACert(OWM_CA_CERT);
-  if (!c.connect("api.openweathermap.org", 443)) return;
-  if (!sendOwmGet(c, owmPath("forecast"))) { c.stop(); return; }
+// Jedno miejsce kopiowania slotu prognozy z JSON do struktury.
+static void fillForecastEntry(Forecast& fc, JsonObject a) {
+  fc.timestamp = a["dt"]                       | 0;
+  fc.temp      = a["main"]["temp"]             | 0.0f;
+  fc.humidity  = a["main"]["humidity"]         | 0;
+  fc.rain      = a["rain"]["3h"]               | 0.0f;
+  copyCStr(fc.icon, sizeof(fc.icon), (const char*)(a["weather"][0]["icon"] | ""));
+}
 
+void fetchForecast() {
   // Filtr deserializacji: 40 slotów 3-godzinnych, tylko potrzebne pola.
   JsonDocument f;
   JsonArray list = f["list"].to<JsonArray>();
@@ -920,8 +930,7 @@ void fetchForecast() {
   }
 
   JsonDocument d;
-  if (deserializeJson(d, c, DeserializationOption::Filter(f))) { c.stop(); return; }
-  c.stop();
+  if (!owmRequest("forecast", f, d)) return;
 
   for (Forecast& fc : forecasts) fc = Forecast{};
 
@@ -953,25 +962,13 @@ void fetchForecast() {
       localtime_r(&forecasts[selected - 1].timestamp, &prev);
       if (prev.tm_year == local.tm_year && prev.tm_yday == local.tm_yday) {
         // Same day: pick the closest hour to FORECAST_HOUR
-        if (abs(local.tm_hour - FORECAST_HOUR) < abs(prev.tm_hour - FORECAST_HOUR)) {
-          forecasts[selected - 1].timestamp = ts;
-          forecasts[selected - 1].temp      = a["main"]["temp"]     | 0.0f;
-          forecasts[selected - 1].humidity  = a["main"]["humidity"] | 0;
-          forecasts[selected - 1].rain      = a["rain"]["3h"]       | 0.0f;
-          copyCStr(forecasts[selected - 1].icon,
-                   sizeof(forecasts[selected - 1].icon),
-                   a["weather"][0]["icon"] | "");
-        }
+        if (abs(local.tm_hour - FORECAST_HOUR) < abs(prev.tm_hour - FORECAST_HOUR))
+          fillForecastEntry(forecasts[selected - 1], a);
         continue;
       }
     }
 
-    forecasts[selected].timestamp = ts;
-    forecasts[selected].temp      = a["main"]["temp"]     | 0.0f;
-    forecasts[selected].humidity  = a["main"]["humidity"] | 0;
-    forecasts[selected].rain      = a["rain"]["3h"]       | 0.0f;
-    copyCStr(forecasts[selected].icon, sizeof(forecasts[selected].icon),
-             a["weather"][0]["icon"] | "");
+    fillForecastEntry(forecasts[selected], a);
     if (++selected == FORECAST_COUNT) break;
   }
 }
@@ -979,8 +976,8 @@ void fetchForecast() {
 // -----------------------------------------------------------------------------
 // 11. WIFI & NTP SYNCHRONIZATION
 // -----------------------------------------------------------------------------
-// Ekran "Connecting..." — kropki pokazują postęp prób łączenia.
-static void drawConnectingScreen(int attempts) {
+// Wspólny „ekran łączności”: ikona Wi-Fi + jedna linia tekstu.
+static void drawWifiScreen(const char* msg) {
   display.clearBuffer();
   display.setFont(u8g2_font_open_iconic_www_6x_t);
   int iconW = display.getStrWidth("Q");
@@ -988,10 +985,14 @@ static void drawConnectingScreen(int attempts) {
   display.print("Q");
 
   display.setFont(u8g2_font_helvB14_tf);
+  drawCenteredText(180, msg);
+  display.sendBuffer();
+}
+
+static void drawConnectingScreen(int attempts) {
   char connStr[20];
   snprintf(connStr, sizeof(connStr), "Connecting%.*s", attempts % 4, "...");
-  drawCenteredText(180, connStr);
-  display.sendBuffer();
+  drawWifiScreen(connStr);
 }
 
 void syncTimeNTP() {
@@ -1016,13 +1017,7 @@ void syncTimeNTP() {
   display.clearBuffer();
 
   if (WiFi.status() == WL_CONNECTED) {
-    display.setFont(u8g2_font_open_iconic_www_6x_t);
-    int iconW = display.getStrWidth("Q");
-    display.setCursor((DISPLAY_W - iconW) / 2, 140);
-    display.print("Q");
-    display.setFont(u8g2_font_helvB14_tf);
-    drawCenteredText(180, "Connected!");
-    display.sendBuffer();
+    drawWifiScreen("Connected!");
 
     Serial.println("\nConnected! Syncing time...");
     configTzTime(TZ_RULE_PL, g_cfg.ntp_server);
@@ -1145,7 +1140,9 @@ static void htmlField(String &h, const char* label, const char* name,
 
 static void handleConfigRoot() {
   Serial.printf("[Config] GET / od %s\n", httpServer.client().remoteIP().toString().c_str());
-  String h = FPSTR(CFG_HTML_HEAD);
+  String h;
+  h.reserve(2500);
+  h += FPSTR(CFG_HTML_HEAD);
 
   htmlField(h, "SSID sieci Wi-Fi",  "wifi_ssid",     g_cfg.wifi_ssid);
   htmlField(h, "Hasło (wpisz nowe, aby zmienić)", "wifi_password", "", true);

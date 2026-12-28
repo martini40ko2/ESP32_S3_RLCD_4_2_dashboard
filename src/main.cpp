@@ -1104,13 +1104,32 @@ static const char CFG_HTML_FOOT[] PROGMEM = R"rawliteral(
 </body></html>
 )rawliteral";
 
+// Escapowanie tekstu do kontekstu atrybutu HTML (value="...").
+static void htmlEscape(String& out, const char* s) {
+  if (!s) return;
+  for (const char* p = s; *p; ++p) {
+    switch (*p) {
+      case '&':  out += "&amp;";  break;
+      case '<':  out += "&lt;";   break;
+      case '>':  out += "&gt;";   break;
+      case '"':  out += "&quot;"; break;
+      case '\'': out += "&#39;";  break;
+      default:   out += *p;       break;
+    }
+  }
+}
+
 // dopisz pole tekstowe do HTML
 static void htmlField(String &h, const char* label, const char* name,
                       const char* value, bool password = false) {
   h += "<label>"; h += label; h += "</label>\n";
   h += "<input type=\""; h += (password ? "password" : "text");
   h += "\" name=\""; h += name;
-  h += "\" value=\""; h += String(value ? value : ""); h += "\">\n";
+  h += "\" value=\"";
+  if (!password) htmlEscape(h, value);   // sekretów nigdy nie odsyłamy do klienta
+  h += "\"";
+  if (password) h += " placeholder=\"pozostaw puste, aby nie zmieniac\"";
+  h += ">\n";
 }
 
 static void handleConfigRoot() {
@@ -1118,9 +1137,9 @@ static void handleConfigRoot() {
   String h = FPSTR(CFG_HTML_HEAD);
 
   htmlField(h, "SSID sieci Wi-Fi",  "wifi_ssid",     g_cfg.wifi_ssid);
-  htmlField(h, "Hasło Wi-Fi",       "wifi_password", g_cfg.wifi_password, true);
+  htmlField(h, "Hasło (wpisz nowe, aby zmienić)", "wifi_password", "", true);
   htmlField(h, "Serwer NTP",        "ntp_server",    g_cfg.ntp_server);
-  htmlField(h, "OWM API Key",       "owm_api_key",   g_cfg.owm_api_key, true);
+  htmlField(h, "OWM API Key (wpisz nowy, aby zmienić)", "owm_api_key", "", true);
   htmlField(h, "ID miasta (OWM)",   "owm_city_id",   g_cfg.owm_city_id);
   htmlField(h, "Nazwa miasta na wyświetlaczu", "display_city", g_cfg.display_city);
 
@@ -1141,7 +1160,9 @@ static void handleConfigRoot() {
   htmlField(h, "Interwał synchronizacji (godziny, 1-168)", "sync_hours", syncBuf);
 
   if (saveStatusMsg.length()) {
-    h += "<div class=\"err\">"; h += saveStatusMsg; h += "</div>\n";
+    h += "<div class=\"err\">";
+    htmlEscape(h, saveStatusMsg.c_str());
+    h += "</div>\n";
     saveStatusMsg = "";
   }
   h += FPSTR(CFG_HTML_FOOT);
@@ -1178,10 +1199,14 @@ static void handleConfigSave() {
     strncpy(dst, v.c_str(), cap - 1);
     dst[cap - 1] = '\0';
   };
-  copyField(g_cfg.wifi_ssid,     sizeof(g_cfg.wifi_ssid),     sSsid);
-  copyField(g_cfg.wifi_password, sizeof(g_cfg.wifi_password), sPass);
-  copyField(g_cfg.ntp_server,    sizeof(g_cfg.ntp_server),    sNtp.length()  ? sNtp  : "pool.ntp.org");
-  copyField(g_cfg.owm_api_key,   sizeof(g_cfg.owm_api_key),   sKey);
+  copyField(g_cfg.wifi_ssid, sizeof(g_cfg.wifi_ssid), sSsid);
+  // Puste pole hasła/klucza = "nie zmieniaj" (formularz nie odsyła sekretów).
+  if (sPass.length())
+    copyField(g_cfg.wifi_password, sizeof(g_cfg.wifi_password), sPass);
+  copyField(g_cfg.ntp_server, sizeof(g_cfg.ntp_server),
+            sNtp.length() ? sNtp : "pool.ntp.org");
+  if (sKey.length())
+    copyField(g_cfg.owm_api_key, sizeof(g_cfg.owm_api_key), sKey);
   copyField(g_cfg.owm_city_id,   sizeof(g_cfg.owm_city_id),   sCity);
   copyField(g_cfg.display_city,  sizeof(g_cfg.display_city),  sName);
   copyField(g_cfg.weather_lang,  sizeof(g_cfg.weather_lang),  sLang.length() ? sLang : "en");

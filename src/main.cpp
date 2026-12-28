@@ -74,7 +74,20 @@ static const constexpr double SYNODIC_MONTH_DAYS = 29.53058867;
 // -----------------------------------------------------------------------------
 AppConfig g_cfg;                             // konfiguracja z NVS
 
-int currentView = 0;
+// Stany widoków — koniec z magicznymi 0/1/2/3.
+enum class View : uint8_t { Dashboard, Service, Weather, Config };
+static View currentView = View::Dashboard;
+
+// Cykl przycisku: Dashboard -> Weather -> Service -> Config -> Dashboard
+static View nextView(View v) {
+  switch (v) {
+    case View::Dashboard: return View::Weather;
+    case View::Weather:   return View::Service;
+    case View::Service:   return View::Config;
+    case View::Config:    return View::Dashboard;
+  }
+  return View::Dashboard;
+}
 
 unsigned long lastSyncMillis    = 0;
 unsigned long lastWeatherMillis = 0;
@@ -1309,7 +1322,7 @@ static void handleDashboardView(struct tm timeinfo) {
   lightSleep(sleepUs);
 
   if (wokeByButton()) {
-    currentView = 2;  // 0 -> weather
+    currentView = nextView(currentView);
     waitForButtonRelease();
   }
 }
@@ -1317,10 +1330,10 @@ static void handleDashboardView(struct tm timeinfo) {
 // VIEW 1: SERVICE MODE — bez uśpienia, port USB aktywny.
 static void handleServiceView(struct tm timeinfo) {
   if (buttonPressedDebounced()) {
-    currentView = 3;  // 1 -> config (AP + web)
+    currentView = nextView(currentView);
     waitForButtonRelease();
   }
-  if (currentView == 1) {
+  if (currentView == View::Service) {
     display.clearBuffer();
     drawServiceMode(timeinfo);
     display.sendBuffer();
@@ -1337,7 +1350,7 @@ static void handleWeatherView(struct tm timeinfo) {
   lightSleep(WEATHER_SLEEP_US);
 
   if (wokeByButton()) {
-    currentView = 1;  // 2 -> service mode
+    currentView = nextView(currentView);
     waitForButtonRelease();
   }
 }
@@ -1362,7 +1375,7 @@ static void handleConfigView(struct tm timeinfo) {
 
   if (buttonPressedDebounced()) {
     stopConfigAP();
-    currentView = 0;   // 3 -> dashboard
+    currentView = View::Dashboard;
     waitForButtonRelease();
   }
 }
@@ -1402,7 +1415,7 @@ void setup() {
     Serial.println("[WiFi] Brak SSID - start w CONFIG MODE (AP + web).");
     // Brak konfiguracji -> od razu uruchom tryb konfiguracyjny,
     // żeby nie trzeba było klikać przyciskiem przez kolejne widoki.
-    currentView = 3;
+    currentView = View::Config;
   }
 
   wxSelfTest();  // self-test układu/geometrii — wynik na serialu
@@ -1414,7 +1427,7 @@ void setup() {
 // VIEW 1: Service mode (USB upload)
 // VIEW 2: Weather board (current + 3-day forecast)
 // VIEW 3: Config mode (SoftAP + HTTP)
-// Button: short press cycles 0 -> 2 -> 1 -> 3 -> 0
+// Button: short press cycles Dashboard -> Weather -> Service -> Config -> Dashboard
 // -----------------------------------------------------------------------------
 void loop() {
   handlePeriodicSync();
@@ -1422,10 +1435,9 @@ void loop() {
   struct tm timeinfo = readLocalTime();
 
   switch (currentView) {
-    case 0: handleDashboardView(timeinfo); break;
-    case 1: handleServiceView(timeinfo);   break;
-    case 2: handleWeatherView(timeinfo);   break;
-    case 3: handleConfigView(timeinfo);    break;
-    default: break;
+    case View::Dashboard: handleDashboardView(timeinfo); break;
+    case View::Service:   handleServiceView(timeinfo);   break;
+    case View::Weather:   handleWeatherView(timeinfo);   break;
+    case View::Config:    handleConfigView(timeinfo);    break;
   }
 }
